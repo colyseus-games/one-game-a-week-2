@@ -1,4 +1,6 @@
-# Weekly game
+# Oops, All Wizards
+
+One to four wizards protect a cauldron from five waves of monsters, with spells that hit everyone, friends included.
 
 A multiplayer game built in one week by the [Colyseus](https://colyseus.io) community. People ask for
 features on Discord, anyone can vote them down, and Valeryia, the Colyseus bot, builds the rest.

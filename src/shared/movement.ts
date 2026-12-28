@@ -1,50 +1,97 @@
-import { ARENA_WIDTH, ARENA_HEIGHT, PLAYER_HALF, PLAYER_SPEED } from "./constants.js";
+import {
+  CAULDRON_R, DOCK_END, DOCK_HALF, ICE_PUSH_DECAY, ISLAND_R, OBSTACLES, PUSH_DECAY, WIZARD_R, WIZARD_SPEED,
+} from "./constants.js";
 
-/**
- * Structural types on purpose: the same step runs on a server Schema instance
- * and on the client reconciler's plain predicted copy, with no schema runtime
- * involved in the simulation.
- */
-export interface EntityState { x: number; y: number; vx: number; vy: number; }
+/** Structural types on purpose: the same step runs on a server Schema instance and on the client's predicted copy. */
+export interface Body {
+  x: number; y: number;
+  /** Its own movement. */
+  vx: number; vy: number;
+  /** What spells pushed it with. It fades by itself. */
+  kx: number; ky: number;
+  /** Seconds left. */
+  slow: number; frozen: number;
+  /** Standing on an ice rink, which the server decides. */
+  ice: boolean;
+}
+export interface WizardBody extends Body { alive: boolean; }
 export interface MoveInputLike { moveX: number; moveY: number; }
 
-const clamp = (value: number, min: number, max: number) =>
-  (value < min ? min : value > max ? max : value);
+const clamp = (value: number, min: number, max: number) => (value < min ? min : value > max ? max : value);
+
+export function onLand(x: number, y: number): boolean {
+  if (x * x + y * y <= ISLAND_R * ISLAND_R) { return true; }
+  return (Math.abs(x) <= DOCK_HALF && Math.abs(y) <= DOCK_END) || (Math.abs(y) <= DOCK_HALF && Math.abs(x) <= DOCK_END);
+}
+
+/** Below this speed a push can't carry a body over the edge. */
+const TUMBLE = 2;
+
+/** Whether nothing holds a body back at the edge: spells and ice send it over, walking doesn't. */
+const tumbling = (body: Body) => body.ice || Math.hypot(body.kx, body.ky) > TUMBLE;
+
+function stayOnLand(body: Body) {
+  if (onLand(body.x, body.y)) { return; }
+  const alongX = Math.abs(body.x) > Math.abs(body.y);
+  const across = alongX ? body.y : body.x;
+  const along = alongX ? body.x : body.y;
+  const side = clamp(across, -DOCK_HALF, DOCK_HALF);
+  // still beside or at the end of a dock: slide along its edge. Otherwise slide along the shore.
+  if (Math.abs(across) < DOCK_HALF + 0.5 && Math.hypot(side, along) > ISLAND_R) {
+    const end = clamp(along, -DOCK_END, DOCK_END);
+    body.x = alongX ? end : side;
+    body.y = alongX ? side : end;
+    return;
+  }
+  const scale = (ISLAND_R - 1e-6) / Math.hypot(body.x, body.y);
+  body.x *= scale;
+  body.y *= scale;
+}
+
+function pushOut(body: Body, x: number, y: number, distance: number) {
+  const dx = body.x - x;
+  const dy = body.y - y;
+  const d = Math.hypot(dx, dy);
+  if (d >= distance) { return; }
+  if (d < 1e-6) { body.y = y + distance; return; }
+  body.x = x + (dx / d) * distance;
+  body.y = y + (dy / d) * distance;
+}
+
+/** One step of anything that walks. `dirX` and `dirY` are at most a unit long. */
+export function moveBody(body: Body, dirX: number, dirY: number, speed: number, radius: number, dt: number) {
+  const top = body.frozen > 0 ? 0 : body.slow > 0 ? speed / 2 : speed;
+  const grip = Math.min(1, (body.ice ? 1.6 : 16) * dt);
+  body.vx += (dirX * top - body.vx) * grip;
+  body.vy += (dirY * top - body.vy) * grip;
+
+  const free = tumbling(body);
+  body.x += (body.vx + body.kx) * dt;
+  body.y += (body.vy + body.ky) * dt;
+  const fade = 1 - (body.ice ? ICE_PUSH_DECAY : PUSH_DECAY) * dt;
+  body.kx = Math.abs(body.kx) < 0.05 ? 0 : body.kx * fade;
+  body.ky = Math.abs(body.ky) < 0.05 ? 0 : body.ky * fade;
+
+  pushOut(body, 0, 0, CAULDRON_R + radius);
+  for (const obstacle of OBSTACLES) { pushOut(body, obstacle.x, obstacle.y, obstacle.r + radius); }
+  if (!free) { stayOnLand(body); }
+
+  body.slow = Math.max(0, body.slow - dt);
+  body.frozen = Math.max(0, body.frozen - dt);
+}
+
+/** Pushes a body `distance` meters along a unit direction, if nothing stops it. */
+export function shove(body: Body, dirX: number, dirY: number, distance: number) {
+  body.kx += dirX * distance * PUSH_DECAY;
+  body.ky += dirY * distance * PUSH_DECAY;
+}
 
 /**
- * The single movement step, run identically by the server (once per received
- * input) and by the client reconciler (predict, then replay on rollback).
- *
- * Pure function of (state, input, dt): no clocks, no randomness, no reads
- * outside its arguments. That is the whole contract — break it and the client's
- * prediction drifts from the server every time.
+ * The movement step of a wizard, run identically by the server (once per received input) and by the client
+ * reconciler (predict, then replay on rollback). Pure function of (state, input, dt), or prediction drifts.
  */
-export function stepEntity(entity: EntityState, input: MoveInputLike, dt: number): void {
-  let dirX = input.moveX;
-  let dirY = input.moveY;
-
-  // Normalize the diagonal, so it isn't faster than a straight line.
-  if (dirX !== 0 && dirY !== 0) {
-    dirX *= Math.SQRT1_2;
-    dirY *= Math.SQRT1_2;
-  }
-
-  let vx = dirX * PLAYER_SPEED;
-  let vy = dirY * PLAYER_SPEED;
-
-  const x = entity.x + vx * dt;
-  const y = entity.y + vy * dt;
-
-  const clampedX = clamp(x, PLAYER_HALF, ARENA_WIDTH - PLAYER_HALF);
-  const clampedY = clamp(y, PLAYER_HALF, ARENA_HEIGHT - PLAYER_HALF);
-
-  // Hitting a wall also kills the velocity heading into it, so the reconciler
-  // replays the same stop the server did.
-  if (clampedX !== x) { vx = 0; }
-  if (clampedY !== y) { vy = 0; }
-
-  entity.x = clampedX;
-  entity.y = clampedY;
-  entity.vx = vx;
-  entity.vy = vy;
+export function stepWizard(wizard: WizardBody, input: MoveInputLike, dt: number): void {
+  if (!wizard.alive) { return; }
+  const diagonal = input.moveX !== 0 && input.moveY !== 0 ? Math.SQRT1_2 : 1;
+  moveBody(wizard, input.moveX * diagonal, input.moveY * diagonal, WIZARD_SPEED, WIZARD_R, dt);
 }

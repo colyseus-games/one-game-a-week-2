@@ -1,29 +1,31 @@
 import { ColyseusSDK, Callbacks } from "@colyseus/sdk";
 import { Predict } from "@colyseus/sdk/predict";
 import type { default as server } from "../app.config.js";
+import type { CastEvent, ShotEvent, StrikeEvent } from "../rooms/MyRoom.js";
 import type { MoveInput } from "../rooms/schema/MyRoomState.js";
-import { stepEntity } from "../shared/movement.js";
+import { WAVES } from "../shared/constants.js";
+import { stepWizard } from "../shared/movement.js";
+import { COOLDOWN, ELEMENTS, MAX_MIX, place, solve } from "../shared/spells.js";
 import { createAccount } from "./account.js";
+import { createMonster, createWizard, type MonsterActor, type WizardActor } from "./actors.js";
+import { createEffects } from "./effects.js";
 import { endpoint, markConnected } from "./endpoint.js";
-import { createScene } from "./scene.js";
-
-const statusEl = document.getElementById("status")!;
+import { createHud, loadFont } from "./hud.js";
+import { loadModels } from "./models.js";
+import { createScene, type GameScene } from "./scene.js";
 
 const client = new ColyseusSDK<typeof server>(endpoint);
-
 const account = createAccount(client);
 const accountButton = document.getElementById("account") as HTMLButtonElement;
 accountButton.addEventListener("click", () => {
-  accountButton.blur(); // or the keys that move the player press it again
-  (account.name === null ? account.signIn() : account.signOut()).catch((e) => { statusEl.textContent = e.message; });
+  accountButton.blur(); // or the keys that play the game press it again
+  (account.name === null ? account.signIn() : account.signOut()).catch((e) => { accountButton.textContent = e.message; });
 });
-// the simplest way to join again as someone else; a game with more to lose should leave and rejoin its room
-let joined = false;
-account.onChange = () => { if (joined) { location.reload(); } };
 
 const held = new Set<string>();
-addEventListener("keydown", (e) => held.add(e.key.toLowerCase()));
-addEventListener("keyup", (e) => held.delete(e.key.toLowerCase()));
+addEventListener("keydown", (e) => held.add(e.code));
+addEventListener("keyup", (e) => held.delete(e.code));
+addEventListener("blur", () => held.clear());
 
 /** Opposite keys cancel out, so the axis is always exactly -1, 0 or 1. */
 function axis(negative: string[], positive: string[]): -1 | 0 | 1 {
@@ -34,70 +36,263 @@ function axis(negative: string[], positive: string[]): -1 | 0 | 1 {
 }
 
 async function main() {
+  const loading = document.getElementById("loading");
+  await Promise.all([loadModels(), loadFont()]);
   const scene = await createScene();
+  const hud = createHud(scene.app, scene.toScreen);
+  let started = false;
+
+  // the island turns up behind the menu, and stays until there's a room
+  const idle = () => {
+    const dt = Math.min(0.1, scene.app.ticker.deltaMS / 1000);
+    scene.update(dt, 0, 0);
+    hud.update(dt, null, "", "", 0, () => null);
+  };
+  scene.app.ticker.add(idle);
   await account.ready;
-  accountButton.hidden = !account.canSignIn;
-  accountButton.textContent = account.name === null ? "Sign in with Discord" : "Sign out";
-  joined = true;
+  loading.remove();
+
+  const showAccount = () => {
+    accountButton.hidden = !account.canSignIn;
+    accountButton.textContent = account.name === null ? "Sign in with Discord" : `Sign out ${account.name}`;
+  };
+  showAccount();
+  // rooms know players by who they were when they joined, so start over once there's one to leave
+  account.onChange = () => { if (started) { location.reload(); } else { showAccount(); } };
+
+  const start = async () => {
+    if (started) { return; }
+    started = true;
+    removeEventListener("keydown", onEnter);
+    accountButton.hidden = true;
+    hud.showMessage("Putting on hats…");
+    try {
+      await play(scene, hud, idle);
+    } catch (e) {
+      console.error(e);
+      started = false;
+      showAccount();
+      hud.showMenu("Couldn't reach the swamp. Try again in a moment.", start);
+    }
+  };
+  const onEnter = (e: KeyboardEvent) => { if (e.code === "Enter" && e.target !== accountButton) { start(); } };
+  addEventListener("keydown", onEnter);
+  hud.showMenu("", start);
+  document.documentElement.dataset.menu = "true"; // for the smoke test
+}
+
+async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: () => void) {
   const room = await client.joinOrCreate("my_room", { key: account.key });
+  const { state } = room;
+  const effects = createEffects(scene.view.root);
+  const wizards = new Map<string, WizardActor>();
+  const monsters = new Map<string, MonsterActor>();
+  /** Beaten monsters that are still falling. */
+  const falling = new Set<MonsterActor>();
+
+  // Others are interpolated between snapshots, only the wizard we steer is predicted.
   const predict = Predict.get(room);
-
-  // Other players' inputs aren't ours to predict: interpolate them toward the
-  // latest snapshot instead. `smoothMs` springs the interpolated output — ~65 ms
-  // of extra display lag buys velocity that stays continuous even when the
-  // snapshot stream is rough. Use 0 where draw == hit precision matters most.
-  predict.attachAll("players", { mode: "lerp", fields: ["x", "y"], smoothMs: 65 });
-
+  predict.attachAll("players", { mode: "lerp", fields: ["x", "y"], smoothMs: 65, snap: 4 });
+  predict.attachAll("players", { mode: "lerp", fields: ["aim"], angle: true });
+  predict.attachAll("monsters", { mode: "lerp", fields: ["x", "y"], smoothMs: 65 });
   const input = room.input<MoveInput>({ mode: "reliable" });
 
-  // The first patch is what creates our own Player.
-  await new Promise<void>((resolve) => room.onStateChange.once(() => resolve()));
-  const self = room.state.players.get(room.sessionId);
+  // messages can arrive before the first state has drawn anything
+  const whereIs = (id: string) => wizards.get(id) ?? monsters.get(id);
+  room.onMessage("cast", (event: CastEvent) => {
+    effects.cast(event);
+    wizards.get(event.by)?.jab();
+    const { oops } = solve(event.mix);
+    for (const [id, health, push] of event.hits) {
+      const actor = whereIs(id);
+      if (!actor) { continue; }
+      actor.squash(health < 0 ? 9 : 5);
+      if (push > 0) { actor.hop(push); }
+      if (health !== 0) { hud.float(health > 0 ? `+${health}` : `${-health}`, health > 0 ? 0x5dff8f : 0xffffff, actor.x, actor.height, actor.z, health < -40 ? 34 : 24); }
+      if (id === room.sessionId && (health < 0 || push > 0)) { scene.shake(0.5); }
+    }
+    if (oops) { hud.float("OOPS!", 0xff5fa2, event.cx, 1.5, event.cy, 44); }
+  });
+  room.onMessage("shot", (event: ShotEvent) => effects.shoot(event));
+  room.onMessage("burst", (id: number) => effects.burstShot(id));
+  room.onMessage("slam", ({ x, y }: { x: number; y: number }) => {
+    effects.slam(x, y);
+    scene.shake(0.8);
+  });
+  room.onMessage("strike", ({ by, target, damage }: StrikeEvent) => {
+    whereIs(by)?.jab();
+    whereIs(by)?.squash(-4);
+    if (target === "cauldron") {
+      scene.hitCauldron();
+      hud.float(`${damage}`, 0xff6b2c, 0, 2.4, 0, 26);
+      return;
+    }
+    const actor = whereIs(target);
+    actor?.squash(8);
+    if (actor) { hud.float(`${damage}`, 0xff6b2c, actor.x, actor.height, actor.z); }
+    if (target === room.sessionId) { scene.shake(0.5); }
+  });
 
+  // the first patch is what creates our own wizard
+  await new Promise<void>((resolve) => room.onStateChange.once(() => resolve()));
+  const self = state.players.get(room.sessionId);
   predict.reconciler(self, {
     input,
-    fields: ["x", "y", "vx", "vy"],
-    // The same function the server runs — determinism is the whole contract.
-    step: (ctx, predicted, command) => stepEntity(predicted, command, ctx.dt),
+    fields: ["x", "y", "vx", "vy", "kx", "ky", "slow", "frozen", "ice", "alive"],
+    step: (ctx, predicted, command) => stepWizard(predicted, command, ctx.dt),
+    smoothMs: 80,
+    snap: 4,
   });
-
-  statusEl.textContent = `Playing as ${self.name}`;
-  markConnected();
 
   const callbacks = Callbacks.get(room);
-
-  callbacks.onAdd("players", (_player, sessionId) => {
-    scene.addPlayer(sessionId, sessionId === room.sessionId);
+  callbacks.onAdd("players", (player, id) => {
+    wizards.set(id, createWizard(scene.view.root, player.robe));
+    hud.addName(id, player.name);
   });
-
-  callbacks.onRemove("players", (_player, sessionId) => {
-    scene.removePlayer(sessionId);
+  callbacks.onRemove("players", (_player, id) => {
+    wizards.get(id)?.destroy();
+    wizards.delete(id);
+    hud.removeName(id);
   });
+  callbacks.onAdd("monsters", (monster, id) => { monsters.set(id, createMonster(scene.view.root, monster.kind)); });
+  callbacks.onRemove("monsters", (_monster, id) => {
+    const actor = monsters.get(id);
+    monsters.delete(id);
+    if (!actor) { return; }
+    actor.beaten(effects);
+    falling.add(actor);
+  });
+  callbacks.onAdd("zones", (zone, id) => effects.addZone(id, zone.kind, zone.x, zone.y));
+  callbacks.onRemove("zones", (_zone, id) => effects.removeZone(id));
 
+  scene.app.ticker.remove(idle);
+  hud.hidePanel();
+  let phase = "";
+  let leaving = false;
+  room.onDrop(() => hud.status("Reconnecting…"));
+  room.onReconnect(() => hud.status(""));
   room.onLeave(() => {
-    statusEl.textContent = "Disconnected";
+    leaving = true;
+    hud.status("");
+    hud.showMessage("The swamp swallowed the connection", "Back to the island", () => location.reload());
   });
+
+  let mix = "";
+  let cooldown = 0;
+  /** A click during the cooldown counts as soon as it's over. */
+  let waiting: { self: boolean; until: number } | null = null;
+  let mouseX = scene.app.screen.width / 2;
+  let mouseY = scene.app.screen.height / 2 + 100;
+  let aim = { x: 0, z: 1 };
+  let now = performance.now() / 1000;
+
+  const canAct = () => !leaving && (phase === "break" || phase === "wave") && self.alive;
+  const setMix = (value: string) => {
+    mix = value;
+    room.send("mix", mix);
+  };
+  const cast = (onSelf: boolean) => {
+    if (!mix) { hud.refuse(); return; }
+    if (cooldown > 0 || self.frozen > 0) { waiting = { self: onSelf, until: now + COOLDOWN }; return; }
+    waiting = null;
+    room.send("cast", { mix, self: onSelf, x: aim.x, y: aim.z });
+    wizards.get(room.sessionId)?.jab();
+    mix = ""; // the server empties what it shows by itself
+    cooldown = COOLDOWN;
+  };
+
+  addEventListener("keydown", (e) => {
+    if (e.repeat || !canAct()) { return; }
+    const element = ELEMENTS[["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code)] ?? ELEMENTS[["Numpad1", "Numpad2", "Numpad3", "Numpad4"].indexOf(e.code)];
+    if (element) {
+      if (mix.length < MAX_MIX) { setMix(mix + element); } else { hud.refuse(); }
+    }
+    if (e.code === "KeyQ" && mix) { waiting = null; setMix(""); }
+  });
+  const canvas = scene.app.canvas;
+  addEventListener("contextmenu", (e) => e.preventDefault());
+  addEventListener("pointermove", (e) => { mouseX = e.clientX; mouseY = e.clientY; });
+  canvas.addEventListener("pointerdown", (e) => {
+    mouseX = e.clientX;
+    mouseY = e.clientY;
+    if (!canAct() || (e.button !== 0 && e.button !== 2)) { return; }
+    aimAtMouse();
+    cast(e.button === 2);
+  });
+  const aimAtMouse = () => { aim = scene.pick(mouseX, mouseY) ?? aim; };
+
+  const placeOf = (id: string) => whereIs(id) ?? null;
 
   scene.app.ticker.add(() => {
-    // Drives prediction, interpolation and the reconciler, and returns how many
-    // fixed steps came due — so input rate follows the simulation rate, not the
-    // monitor's refresh rate.
+    // returns how many fixed steps came due, so input follows the simulation's rate and not the monitor's
     const steps = predict.tick(performance.now());
-
-    for (let i = 0; i < steps; i++) {
-      input.data.moveX = axis(["a", "arrowleft"], ["d", "arrowright"]);
-      input.data.moveY = axis(["w", "arrowup"], ["s", "arrowdown"]);
-      input.send();
+    const dt = Math.min(0.1, scene.app.ticker.deltaMS / 1000);
+    // the ticker leaves out time on slow computers, and the server's cooldown doesn't
+    const passed = performance.now() / 1000 - now;
+    now += passed;
+    aimAtMouse();
+    const x = predict.value(self, "x");
+    const y = predict.value(self, "y");
+    const facing = Math.atan2(aim.z - y, aim.x - x);
+    if (!leaving) {
+      for (let i = 0; i < steps; i++) {
+        input.data.moveX = axis(["KeyA", "ArrowLeft"], ["KeyD", "ArrowRight"]);
+        input.data.moveY = axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]);
+        input.data.aim = facing;
+        input.send();
+      }
     }
 
-    for (const [sessionId, player] of room.state.players) {
-      // Predicted for us, interpolated for everyone else — one read either way.
-      scene.movePlayer(sessionId, predict.value(player, "x"), predict.value(player, "y"));
+    if (state.phase !== phase) {
+      const before = phase;
+      phase = state.phase;
+      if (phase === "won" || phase === "lost") {
+        waiting = null;
+        mix = "";
+        hud.showResults(state, () => room.send("again"));
+      } else {
+        if (before === "won" || before === "lost") { hud.hidePanel(); }
+        if (phase === "wave") { hud.banner(state.wave === WAVES ? "Grumblestump is up!" : `Wave ${state.wave}`, state.wave === WAVES ? 0xff6b2c : 0xffffff); }
+        else if (before === "wave") { hud.banner("Wave cleared!", 0x5dff8f); }
+      }
     }
+
+    cooldown = Math.max(0, cooldown - passed);
+    if (!self.alive) { mix = ""; waiting = null; }
+    if (waiting && now > waiting.until + 2) { waiting = null; }
+    if (waiting && cooldown === 0 && self.frozen === 0) { cast(waiting.self); }
+
+    for (const [id, player] of state.players) {
+      const mine = id === room.sessionId;
+      const px = predict.value(player, "x");
+      const py = predict.value(player, "y");
+      wizards.get(id)?.updateWizard(dt, px, py, mine ? facing : predict.value(player, "aim"), player.alive, player.frozen > 0, player.slow > 0, effects);
+    }
+    for (const [id, monster] of state.monsters) {
+      monsters.get(id)?.updateMonster(dt, predict.value(monster, "x"), predict.value(monster, "y"), monster.windup, monster.frozen, monster.slowed, effects);
+      if (monster.lost && Math.random() < dt * 1.5) {
+        const actor = monsters.get(id);
+        if (actor) { hud.float("?", 0xffc933, actor.x, actor.height, actor.z, 30); }
+      }
+    }
+    for (const actor of falling) {
+      if (!actor.updateMonster(dt, 0, 0, false, false, false, effects)) {
+        actor.destroyAll();
+        falling.delete(actor);
+      }
+    }
+
+    effects.preview(mix, mix && canAct() ? place(solve(mix).shape, false, x, y, aim.x, aim.z, facing) : null);
+    effects.update(dt);
+    // look a little ahead, toward the mouse
+    const ahead = self.alive ? 0.12 : 0;
+    scene.update(dt, x + (aim.x - x) * ahead, y + (aim.z - y) * ahead, 8);
+    hud.update(dt, state, room.sessionId, mix, cooldown, placeOf);
   });
+  markConnected();
 }
 
 main().catch((e) => {
   console.error(e);
-  statusEl.textContent = "Could not connect";
+  document.getElementById("loading")?.replaceChildren("Something went wrong. Reload the page to try again.");
 });

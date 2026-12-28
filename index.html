@@ -4,24 +4,19 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" href="data:," />
-    <title>Weekly game</title>
+    <title>Oops, All Wizards</title>
     <style>
-      body { margin: 0; overflow: hidden; background: #1b2030; color: #fff; font: 16px/1.5 system-ui, sans-serif; }
+      body { margin: 0; overflow: hidden; background: #2f6f73; color: #f4f1e8; font: 16px/1.5 system-ui, sans-serif; }
       #game canvas { display: block; }
-      #hud { position: fixed; top: 1rem; left: 1rem; pointer-events: none; text-shadow: 0 1px 2px #000; }
-      #hud p { margin: 0; }
-      #status { font-weight: 600; }
-      #account { margin-top: 0.5rem; padding: 0.4rem 0.8rem; border: 0; border-radius: 0.4rem; background: #5865f2; color: #fff; font: inherit; cursor: pointer; pointer-events: auto; }
+      #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 1.5rem; font-weight: 700; }
+      #account { position: fixed; top: 1rem; right: 1rem; padding: 0.4rem 0.9rem; border: 3px solid #1e1430; border-radius: 0.8rem; background: #5865f2; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
       #account[hidden] { display: none; }
     </style>
   </head>
   <body>
     <div id="game"></div>
-    <div id="hud">
-      <p id="status">Connecting…</p>
-      <p>Move with WASD or the arrow keys</p>
-      <button id="account" hidden></button>
-    </div>
+    <div id="loading">Filling the swamp…</div>
+    <button id="account" hidden></button>
     <script type="module" src="/src/client/index.ts"></script>
   </body>
 </html>

@@ -1,13 +1,94 @@
-# Weekly game
-
-Not decided yet. This file describes the game as it is now.
+# Oops, All Wizards
 
 ## The game
-The goal, the rules and the controls.
+
+**Goal:** 1 to 4 wizards protect a cauldron on a floating swamp island through 5 waves of monsters. A run lasts 6 to 8
+minutes. Survive wave 5 and everyone wins; if the cauldron breaks, everyone loses.
+
+**Core rule:** every spell affects everyone it touches: monsters, friends and you. Only the cauldron is immune to spells,
+so Life doesn't mend it either. Jets and cones start at the caster and leave them out.
+
+**Mixing:** queue 1 to 3 elements, repeats allowed, in any order. That makes 34 mixes, all solved by rule
+(`src/shared/spells.ts`):
+
+| Element | Each copy adds |
+|---|---|
+| Fire | 15 damage |
+| Water | 3 m of push |
+| Frost | 1 s of 50% slow; three copies freeze for 2 s instead |
+| Life | 15 healing, monsters included |
+
+The most common element sets the shape:
+- Fire: ball that flies to the aim point and bursts in a 2 m radius, sooner if it meets anyone or the cauldron
+- Water: 8 m long, 1.5 m wide jet
+- Frost: 5 m, 60° cone
+- Life: everything within 3 m of the aim point
+- Tie for most: 3 m blast at the aim point
+
+Jets push along the aim, everything else pushes outward from its center. Aim range is 10 m. Casting empties the queue and
+starts a 0.6 s cooldown. Self-cast (whatever the shape) applies the full effect to you and anyone within 1.5 m; its push
+launches you toward the cursor, so water doubles as a dash. Frozen wizards can't walk or cast.
+
+**Special mixes** keep their rule effects and add:
+- Fire + Water, **Steam:** a 3 s cloud, 3 m in radius, in which monsters lose their target
+- Fire + Frost, **Shatter:** double damage to targets that were already slowed or frozen
+- Water + Frost, **Ice Rink:** a slippery patch, 4 m across, for 5 s. Pushes go further on it
+- Fire + Water + Life, **Oops:** everyone in the blast flies 6 m in a random direction, instead of the usual push and Steam
+
+A mix with several of these pairs gets all of them: Fire + Water + Frost is Steam, Shatter and an Ice Rink.
+
+**Controls:** WASD (or arrows) moves, also while casting. The mouse aims. 1 to 4 add Fire, Water, Frost, Life. Left click
+casts, right click self-casts, Q clears the queue. The ground shows what a left click would cover. A click during the
+cooldown casts as soon as it's over.
+
+**Health:** wizards have 100, the cauldron 300. At zero health or off the edge, a wizard respawns beside the cauldron
+after 3 s. Walking stops at the edge; only pushes and ice send anyone over it. Monsters pushed off the edge die.
+
+**Monsters** walk to the cauldron, but chase wizards within 4 m. Every attack has a short windup to get away from:
+- **Bogling:** 30 health, fast, 5 damage per hit
+- **Shellback:** 90 health, slow, 15 damage, takes half push
+- **Grumblestump:** wave 5 boss, 500 health however many play, takes quarter push, ground slam hits a 4 m radius for 25
+  damage. A red circle shows it coming
+
+Waves 1 to 4 bring 4, 6, 8 and 10 monsters per player; one in four is a Shellback from wave 2. Wave 5 is the boss plus 3
+Boglings per player. They arrive in packs, and the next one hurries when nobody is left to fight. There are 8 s between
+waves. How many play is counted when a wave starts.
+
+**Players:** one click joins an open room, even mid-run. The server decides movement, spells, damage and waves; your own
+wizard moves instantly and is corrected smoothly.
+
+**After a run:** the results screen hands out up to 6 playful awards such as "Most friends launched", at least one for
+everyone. Anyone can start the next run with one click.
+
+**Screen:** health bottom left, queue bottom center with the name and effects of the mix, elements bottom right, wave and
+cauldron at the top. Everyone's queue also shows over their hat, so friends get a warning.
+
+**Later, if people ask:** PvP and team lobbies, more elements (death, void, shield), perks between waves, parkour
+islands, levelling up. Sound isn't in yet either.
 
 ## Art direction
-- **Style:** the look in a sentence or two, with what it should and shouldn't resemble
-- **Palette:** the main colors, as hex values
-- **Shape and scale:** proportions, level of detail, units
-- **Light and camera:** time of day, mood, viewpoint
-- **How assets are made:** existing packs, procedural, Blender, or a mix, and which for what
+
+**Style:** cartoon 3D with bold dark outlines and two-step shading. Chunky, readable, slightly ridiculous.
+
+**Palette:**
+- Outline `#1E1430`
+- Grass `#7BC950`, dirt `#9A6240`, swamp `#2F6F73`
+- Fire `#FF6B2C`, Water `#2E9BFF`, Frost `#B8F3FF`, Life `#5DFF8F`
+- Player robes `#8E44EC`, `#FFC933`, `#FF5FA2`, `#F4F1E8`
+
+**Shape and scale:** wizards are 1.8 m tall, a third of it hat, with big hands and tiny feet. Boglings are 1 m, Shellbacks
+1.6 m, Grumblestump 5 m. The cauldron is 2.5 m wide. The island is 30 m across, with a dock on each side for the
+monsters. Outlines are about 3 px on screen.
+
+**Light and camera:** warm late-afternoon sun from the upper left, soft shadows, glowing spells. Each player has their own
+camera, tilted 55° down, following their wizard and showing about 20 m across.
+
+**Assets:** a mix.
+- **Blender:** wizard, monsters and cauldron, all original: `scripts/art/characters.py`
+- **CC0 packs:** trees, rocks and props from Kenney's Nature Kit, recoloured to the palette: `scripts/art/props.py`
+- **Code:** island, outlines, spell effects, and squash-and-stretch on every hit
+- **Letters:** Lilita One, white or a palette color with an outline
+
+**How models fit in:** a material is a name and a flat color, which `src/client/models.ts` turns into toon shading. `robe`
+and `trim` get the player's colors, and names starting with `glow` ignore light. Nodes named Body, Hat, HandL, HandR,
+FootL and FootR are animated from code in `src/client/actors.ts`; normals are smooth, or outlines get gaps.

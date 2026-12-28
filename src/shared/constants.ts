@@ -1,12 +1,57 @@
 /** Simulation rate in Hz. One input advances exactly one step at this rate. */
 export const TICK_RATE = 30;
 
-/** Meters, like everything in the simulation. The state's `y` runs along the 3D scene's `z`. */
-export const ARENA_WIDTH = 20;
-export const ARENA_HEIGHT = 15;
+/*
+ * Meters, like everything in the simulation. The origin is the cauldron, and the state's `y` runs along the
+ * 3D scene's `z`, toward the camera.
+ */
+export const ISLAND_R = 15;
+/** The four entrances are docks, straight out along each axis. */
+export const DOCK_END = 20;
+export const DOCK_HALF = 1.5;
 
-/** Half-extent of a player square, used for wall clamping. */
-export const PLAYER_HALF = 0.5;
+export const CAULDRON_R = 1.25;
+export const CAULDRON_HP = 300;
 
-/** Units per second at full stick. */
-export const PLAYER_SPEED = 6.5;
+export const WIZARD_R = 0.4;
+export const WIZARD_HP = 100;
+export const WIZARD_SPEED = 5.5;
+/** Seconds between losing and coming back. */
+export const RESPAWN = 3;
+
+/** How fast pushes fade, per second. A push of `d` meters starts at `d * PUSH_DECAY` meters per second. */
+export const PUSH_DECAY = 5;
+export const ICE_PUSH_DECAY = 2.5;
+
+export const WAVES = 5;
+export const BREAK_SECONDS = 8;
+
+export type MonsterKind = "bogling" | "shellback" | "boss";
+export interface MonsterStats {
+  hp: number; speed: number; damage: number; radius: number;
+  /** Share of a push that moves it. */
+  push: number;
+  /** From its body to its target's. */
+  reach: number;
+  /** Seconds it shows an attack before it lands, and seconds between attacks. */
+  windup: number; rest: number;
+}
+export const MONSTERS: Record<MonsterKind, MonsterStats> = {
+  bogling: { hp: 30, speed: 3.2, damage: 5, radius: 0.45, push: 1, reach: 0.5, windup: 0.4, rest: 1.4 },
+  shellback: { hp: 90, speed: 1.5, damage: 15, radius: 0.75, push: 0.5, reach: 0.6, windup: 0.7, rest: 2 },
+  boss: { hp: 500, speed: 1.3, damage: 25, radius: 1.6, push: 0.25, reach: 1.4, windup: 1, rest: 1.8 },
+};
+export const CHASE_RANGE = 4;
+export const SLAM_RADIUS = 4;
+
+/** Solid scenery: round, and off the straight paths from the docks. */
+export const OBSTACLES: { x: number; y: number; r: number; model: string; turn: number }[] = [
+  { x: 8.8, y: -8.6, r: 0.6, model: "treeA", turn: 0.4 },
+  { x: -9.6, y: -7.6, r: 0.6, model: "treeB", turn: 2 },
+  { x: -10.4, y: 6.4, r: 0.6, model: "treeA", turn: 4 },
+  { x: 6.2, y: -4.6, r: 1, model: "rockA", turn: 1 },
+  { x: -5.2, y: 7, r: 1, model: "rockB", turn: 2.6 },
+  { x: -6.4, y: -4.4, r: 0.7, model: "stump", turn: 0 },
+  { x: 7.4, y: 6.2, r: 0.75, model: "mushroom", turn: 0.7 },
+  { x: 3.6, y: 10.6, r: 0.7, model: "stump", turn: 1.9 },
+];

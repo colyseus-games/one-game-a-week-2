@@ -71,6 +71,9 @@ try {
   }
   // without a GPU a frame can take a second, and joining takes several: 15 to 50 seconds, by CPU
   for (const [i, page] of pages.entries()) {
+    await page.waitForSelector("html[data-menu=true]", { state: "attached", timeout: 120_000 }).then(() => page.keyboard.press("Enter")).catch(() => {
+      problems.push(`player ${i + 1}: never saw the menu`);
+    });
     await page.waitForSelector("html[data-connected=true]", { state: "attached", timeout: 120_000 }).catch(() => {
       problems.push(`player ${i + 1}: never joined a room (does the client call markConnected()?)`);
     });

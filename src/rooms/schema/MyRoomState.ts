@@ -1,33 +1,77 @@
 import { schema, t, type SchemaType } from "@colyseus/schema";
+import type { MonsterKind } from "../../shared/constants.js";
 
 /**
- * One input frame, consumed by `Room.defineInput()`. Flat primitives only, and
- * deliberately minimal:
- *   - no `seq`  — the engine's input counter is the sequence
- *   - no `dt`   — fixed timestep: one input advances exactly one step
- *   - no time   — the SDK stamps lag-comp timing on the wire envelope
- *
- * `int8<-1 | 0 | 1>` narrows the type for your code; the room's `sanitize`
- * clamp is what actually enforces it against a modified client.
+ * One input frame, consumed by `Room.defineInput()`. Flat primitives only, and one input advances exactly one step.
+ * The room's `sanitize` clamp is what enforces the values against a modified client.
  */
 export const MoveInput = schema({
   moveX: t.int8<-1 | 0 | 1>(),
   moveY: t.int8<-1 | 0 | 1>(),
+  /** Where the wizard faces, in radians. */
+  aim: t.float32(),
 });
 export type MoveInput = SchemaType<typeof MoveInput>;
 
 export const Player = schema({
   name: t.string(),
-  x: t.number(),
-  y: t.number(),
-  vx: t.number(),
-  vy: t.number(),
-});
+  /** 0 to 3: the color of the robe. */
+  robe: t.uint8(),
+  hp: t.uint8(),
+  /** Seconds until they're back, while `alive` is false. */
+  respawn: t.uint8(),
+  aim: t.float32(),
+  /** The elements they're holding, for everyone to see. */
+  mix: t.string(),
+  // what `stepWizard` reads and writes
+  x: t.number(), y: t.number(),
+  vx: t.number(), vy: t.number(),
+  kx: t.number(), ky: t.number(),
+  slow: t.number(), frozen: t.number(),
+  ice: t.boolean(),
+  alive: t.boolean(),
+}, "Player");
 export type Player = SchemaType<typeof Player>;
 
+export const Monster = schema({
+  kind: t.string<MonsterKind>(),
+  hp: t.int16(),
+  x: t.float32(), y: t.float32(),
+  slowed: t.boolean(),
+  frozen: t.boolean(),
+  /** About to hit. */
+  windup: t.boolean(),
+  /** Lost its target in steam. */
+  lost: t.boolean(),
+}, "Monster");
+export type Monster = SchemaType<typeof Monster>;
+
+/** A steam cloud or an ice rink. */
+export const Zone = schema({
+  kind: t.string<"steam" | "ice">(),
+  x: t.float32(), y: t.float32(),
+}, "Zone");
+export type Zone = SchemaType<typeof Zone>;
+
+export const Award = schema({
+  title: t.string(),
+  detail: t.string(),
+  name: t.string(),
+  robe: t.uint8(),
+}, "Award");
+export type Award = SchemaType<typeof Award>;
+
 export const MyRoomState = schema({
-
   players: t.map(Player),
-
-});
+  monsters: t.map(Monster),
+  zones: t.map(Zone),
+  /** `break` counts down to the next wave. */
+  phase: t.string<"break" | "wave" | "won" | "lost">().default("break"),
+  wave: t.uint8().default(1),
+  countdown: t.uint8(),
+  /** Monsters still to beat in this wave, with those that haven't arrived. */
+  left: t.uint8(),
+  cauldron: t.uint16(),
+  awards: t.array(Award),
+}, "MyRoomState");
 export type MyRoomState = SchemaType<typeof MyRoomState>;
