@@ -1,7 +1,7 @@
 import { FlatMaterial, Geometry3D, IcosahedronGeometry, Mesh3D, SphereGeometry, type BaseMaterial3D, type Container3D } from "@pixi/3d";
 import { SLAM_RADIUS } from "../shared/constants.js";
 import {
-  CONE_HALF_ANGLE, CONE_LENGTH, ICE_RADIUS, JET_HALF, JET_LENGTH, RADIUS, SELF_RADIUS, STEAM_RADIUS, solve, type Placed, type Shape,
+  ELEMENTS, ELEMENT_RULES, FANS, ICE_RADIUS, JET_HALF, JET_LENGTH, RADIUS, SELF_RADIUS, STEAM_RADIUS, fromCaster, solve, type Placed, type Shape,
 } from "../shared/spells.js";
 import type { CastEvent, ShotEvent } from "../rooms/MyRoom.js";
 import { ELEMENT_COLORS, glow } from "./models.js";
@@ -23,16 +23,21 @@ const arc = (radius: number, from: number, to: number, steps: number): [number, 
   Array.from({ length: steps + 1 }, (_, i) => from + ((to - from) * i) / steps).map((a) => [Math.cos(a) * radius, Math.sin(a) * radius]);
 const disc = (radius: number) => flat(arc(radius, 0, Math.PI * 2, 40));
 
+const fan = ({ length, half }: { length: number; half: number }) => flat([[0, 0], ...arc(length, -half, half, 16)]);
+
 /** Pointing along +X from the caster, or around the aim point. */
 const FOOTPRINTS: Record<Shape | "self", Geometry3D> = {
   ball: disc(RADIUS.ball),
   ring: disc(RADIUS.ring),
+  dome: disc(RADIUS.dome),
+  mirage: disc(RADIUS.mirage),
   blast: disc(RADIUS.blast),
   self: disc(SELF_RADIUS),
   jet: flat([[0, -JET_HALF], [JET_LENGTH, -JET_HALF], [JET_LENGTH, JET_HALF], [0, JET_HALF]]),
-  cone: flat([[0, 0], ...arc(CONE_LENGTH, -CONE_HALF_ANGLE, CONE_HALF_ANGLE, 12)]),
+  cone: fan(FANS.cone),
+  scythe: fan(FANS.scythe),
 };
-const SHAPE_COLORS: Record<Shape, number> = { ball: ELEMENT_COLORS.f, jet: ELEMENT_COLORS.w, cone: ELEMENT_COLORS.i, ring: ELEMENT_COLORS.l, blast: 0xffffff };
+const SHAPE_COLORS = { blast: 0xffffff, ...Object.fromEntries(ELEMENTS.map((element) => [ELEMENT_RULES[element].shape, ELEMENT_COLORS[element]])) } as Record<Shape, number>;
 
 interface Puff { mesh: Mesh3D; x: number; y: number; z: number; vx: number; vy: number; vz: number; gravity: number; size: number; age: number; life: number; }
 interface Fade { mesh: Mesh3D; material: FlatMaterial; alpha: number; age: number; life: number; }
@@ -74,8 +79,8 @@ export function createEffects(root: Container3D) {
     return { mesh, material };
   }
   const put = (mesh: Mesh3D, { shape, self, x, y, cx, cy, angle }: Placed) => {
-    const fromCaster = !self && (shape === "jet" || shape === "cone");
-    mesh.position.set(fromCaster ? x : cx, 0.05, fromCaster ? y : cy);
+    const outward = !self && fromCaster(shape);
+    mesh.position.set(outward ? x : cx, 0.05, outward ? y : cy);
     mesh.rotation.y = -angle;
   };
 
@@ -104,14 +109,15 @@ export function createEffects(root: Container3D) {
       const sin = Math.sin(event.angle);
       for (let i = 0; i < 24; i++) {
         const color = colors[i % colors.length];
-        if (!event.self && (event.shape === "jet" || event.shape === "cone")) {
-          const jet = event.shape === "jet";
-          const along = between(0.6, jet ? JET_LENGTH : CONE_LENGTH);
-          const aside = between(-1, 1) * (jet ? JET_HALF : along * Math.tan(CONE_HALF_ANGLE));
+        if (!event.self && fromCaster(event.shape)) {
+          const far = between(0.6, event.shape === "jet" ? JET_LENGTH : FANS[event.shape].length);
+          const turn = event.shape === "jet" ? 0 : between(-1, 1) * FANS[event.shape].half;
+          const along = far * Math.cos(turn);
+          const aside = event.shape === "jet" ? between(-1, 1) * JET_HALF : far * Math.sin(turn);
           puff(color, event.x + cos * along * 0.4 - sin * aside * 0.4, between(0.3, 1), event.y + sin * along * 0.4 + cos * aside * 0.4,
             between(0.15, 0.36), between(0.35, 0.6), (cos * along - sin * aside) * 1.7, between(0, 1.5), (sin * along + cos * aside) * 1.7, 2);
         } else {
-          const radius = event.self ? SELF_RADIUS : RADIUS[event.shape as "ball" | "ring" | "blast"];
+          const radius = event.self ? SELF_RADIUS : RADIUS[event.shape as keyof typeof RADIUS];
           const angle = Math.random() * Math.PI * 2;
           const far = Math.sqrt(Math.random()) * radius;
           puff(color, event.cx + Math.cos(angle) * far * 0.5, between(0.3, 0.9), event.cy + Math.sin(angle) * far * 0.5,
@@ -149,6 +155,7 @@ export function createEffects(root: Container3D) {
     },
     addZone(id: string, kind: string, x: number, y: number) {
       let mesh: Mesh3D;
+      if (kind === "decoy") { burst(ELEMENT_COLORS.v, x, y, 10, 3, 0.25, 1); }
       if (kind === "ice") {
         mesh = new Mesh3D({ geometry: ICE, material: iceTop, castShadow: false, position: { x, y: 0.03, z: y }, parent: root });
         mesh.rotation.y = Math.random() * 6;
@@ -156,7 +163,9 @@ export function createEffects(root: Container3D) {
       zones.set(id, { kind, x, y, mesh, next: 0 });
     },
     removeZone(id: string) {
-      zones.get(id)?.mesh?.destroy();
+      const zone = zones.get(id);
+      if (zone?.kind === "decoy") { burst(ELEMENT_COLORS.v, zone.x, zone.y, 14, 4, 0.3, 1); }
+      zone?.mesh?.destroy();
       zones.delete(id);
     },
     update(dt: number) {
@@ -211,6 +220,9 @@ export function createEffects(root: Container3D) {
         if (zone.kind === "steam") {
           zone.next = 0.045;
           puff(STEAM, zone.x + Math.cos(angle) * far * STEAM_RADIUS * 0.85, 0.3, zone.y + Math.sin(angle) * far * STEAM_RADIUS * 0.85, between(0.35, 0.75), between(0.7, 1.1), 0, between(0.5, 1.2), 0);
+        } else if (zone.kind === "decoy") {
+          zone.next = 0.1;
+          puff(ELEMENT_COLORS.v, zone.x + Math.cos(angle) * 0.7, between(0.1, 1.2), zone.y + Math.sin(angle) * 0.7, between(0.08, 0.16), 0.7, 0, 1.4, 0);
         } else {
           zone.next = 0.25;
           puff(0xffffff, zone.x + Math.cos(angle) * far * ICE_RADIUS, 0.1, zone.y + Math.sin(angle) * far * ICE_RADIUS, 0.09, 0.6, 0, 0.8, 0);

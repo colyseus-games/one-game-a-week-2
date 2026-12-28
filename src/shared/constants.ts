@@ -43,6 +43,8 @@ export const MONSTERS: Record<MonsterKind, MonsterStats> = {
 };
 export const CHASE_RANGE = 4;
 export const SLAM_RADIUS = 4;
+/** Monsters see an illusion from further away, and go for it first. */
+export const DECOY_RANGE = 7;
 
 /** Solid scenery: round, and off the straight paths from the docks. */
 export const OBSTACLES: { x: number; y: number; r: number; model: string; turn: number }[] = [

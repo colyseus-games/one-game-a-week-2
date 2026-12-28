@@ -1,11 +1,12 @@
 import { FlatMaterial, Model3D, type BaseMaterial3D, type Container3D, type Scene3DSource } from "@pixi/3d";
 import { ToonMaterial } from "@pixi/3d/extras";
 import { Assets, type ColorSource } from "pixi.js";
+import { ELEMENTS, ELEMENT_RULES } from "../shared/spells.js";
 
 export const INK = 0x1e1430;
 export const ROBES = [0x8e44ec, 0xffc933, 0xff5fa2, 0xf4f1e8];
 const TRIMS = [0xffc933, 0x8e44ec, 0xf4f1e8, 0xff5fa2];
-export const ELEMENT_COLORS: Record<string, number> = { f: 0xff6b2c, w: 0x2e9bff, i: 0xb8f3ff, l: 0x5dff8f };
+export const ELEMENT_COLORS: Record<string, number> = Object.fromEntries(ELEMENTS.map((element) => [element, ELEMENT_RULES[element].color]));
 
 const NAMES = [
   "wizard", "bogling", "shellback", "grumblestump", "cauldron",

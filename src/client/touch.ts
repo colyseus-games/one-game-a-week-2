@@ -41,10 +41,12 @@ export function createTouch(app: Application, actions: Actions) {
   function layout() {
     const edge = edgeLayout(app.screen.width, app.screen.height);
     const cast = { x: edge.w - 70, y: edge.h - 78 };
-    // the elements, then self, in an arc a thumb can follow
+    // the elements, then self, in two arcs a thumb can follow: five outside, and three inside
     const arc = [...ELEMENTS, "self"].map((what, i) => {
-      const angle = ((174 + i * 25.5) * Math.PI) / 180;
-      return { what, x: cast.x + Math.cos(angle) * 140, y: cast.y + Math.sin(angle) * 140 };
+      const outside = i < 5;
+      const angle = ((outside ? 174 + i * 25.5 : 180 + (i - 5) * 45) * Math.PI) / 180;
+      const far = outside ? 157 : 93;
+      return { what, x: cast.x + Math.cos(angle) * far, y: cast.y + Math.sin(angle) * far };
     });
     return { ...edge, cast, arc, stick: { x: 96, y: edge.h - 96 }, clear: { x: edge.w / 2 + CLEAR_X, y: edge.mixY } };
   }
@@ -136,7 +138,7 @@ export function createTouch(app: Application, actions: Actions) {
 
       const dim = able ? 1 : 0.45;
       if (aim?.dragged) { g.circle(cast.x, cast.y, CAST_R + 14).fill({ color: INK, alpha: 0.35 }).stroke({ color: CREAM, width: 3, alpha: 0.7 }); }
-      const [cx, cy] = knob(aim, cast.x, cast.y, 34);
+      const [cx, cy] = knob(aim, cast.x, cast.y, 14);
       g.circle(cx, cy, CAST_R).fill({ color: mix && able ? 0x8e44ec : 0x4d3d70, alpha: mix && able ? 1 : 0.85 }).stroke({ color: INK, width: 5 });
       if (cooldown > 0) {
         const from = -Math.PI / 2;

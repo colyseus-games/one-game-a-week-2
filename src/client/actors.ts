@@ -10,6 +10,7 @@ const HEIGHTS: Record<MonsterKind, number> = { bogling: 1.05, shellback: 1.6, bo
 
 const block = new IcosahedronGeometry({ radius: 1, detail: 0 });
 const ice = new FlatMaterial({ baseColor: 0xb8f3ff, alphaMode: "blend", alpha: 0.6, passes: { outline: true } });
+const bubble = new FlatMaterial({ baseColor: ELEMENT_COLORS.s, alphaMode: "blend", alpha: 0.38 });
 const warning = new FlatMaterial({ baseColor: 0xff3b2c, alphaMode: "blend", alpha: 0.35 });
 const spot = new IcosahedronGeometry({ radius: 1, detail: 3 });
 
@@ -31,6 +32,7 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
   let lastX = NaN;
   let lastZ = NaN;
   let frost: Mesh3D = null;
+  let guard: Mesh3D = null;
   let born = 0;
   let snow = 0;
 
@@ -46,7 +48,7 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
     },
     /** A quick jab with both hands. */
     jab() { cast = 1; },
-    update(dt: number, x: number, z: number, facing: number | null, windup: number, frozen: boolean, slowed: boolean, effects: Effects) {
+    update(dt: number, x: number, z: number, facing: number | null, windup: number, frozen: boolean, slowed: boolean, shielded: boolean, effects: Effects) {
       const moved = Number.isNaN(lastX) ? 0 : Math.hypot(x - lastX, z - lastZ);
       if (facing === null && moved > 0.003) { facing = Math.atan2(z - lastZ, x - lastX); }
       this.speed = dt > 0 ? moved / dt : 0;
@@ -102,6 +104,17 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
         frost.position.set(x, hop + height * 0.45, z);
         frost.scale.set(wide, height * 0.68, wide);
       }
+      if (shielded && !guard) { guard = new Mesh3D({ geometry: spot, material: bubble, castShadow: false, receiveShadow: false, renderOrder: 2, parent: root }); }
+      if (!shielded && guard) {
+        guard.destroy();
+        guard = null;
+        effects.burst(ELEMENT_COLORS.s, x, z, 8, 4, 0.14, height / 2);
+      }
+      if (guard) {
+        const size = height * (height > 3 ? 0.6 : 0.68) * (1 + Math.sin(performance.now() / 200) * 0.02);
+        guard.position.set(x, hop + height * 0.5, z);
+        guard.scale.set(size, size, size);
+      }
       snow -= dt;
       if (slowed && snow <= 0) {
         snow = 0.12;
@@ -110,6 +123,7 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
     },
     destroy() {
       frost?.destroy();
+      guard?.destroy();
       model.destroy({ children: true });
     },
   };
@@ -122,7 +136,7 @@ export function createWizard(root: Container3D, robe: number) {
   let swimming = false;
 
   return Object.assign(actor, {
-    updateWizard(dt: number, x: number, z: number, aim: number, alive: boolean, frozen: boolean, slowed: boolean, effects: Effects) {
+    updateWizard(dt: number, x: number, z: number, aim: number, alive: boolean, frozen: boolean, slowed: boolean, shielded: boolean, effects: Effects) {
       if (alive) {
         if (out > 0) { effects.burst(0xf4f1e8, x, z, 12, 3, 0.35); }
         out = 0;
@@ -141,7 +155,7 @@ export function createWizard(root: Container3D, robe: number) {
         actor.model.visible = !swimming || actor.y > SWAMP_Y - 1.5;
       }
       for (const node of [body, ...limbs]) { node.visible = alive || swimming; }
-      actor.update(dt, x, z, alive ? aim : null, 0, alive && frozen, alive && slowed, effects);
+      actor.update(dt, x, z, alive ? aim : null, 0, alive && frozen, alive && slowed, alive && shielded, effects);
       if (!alive && !swimming) { actor.hat.position.y = Math.max(0.08, actor.rest[1].y - out * out * 5); }
     },
   });
@@ -169,13 +183,13 @@ export function createMonster(root: Container3D, kind: MonsterKind) {
       }
     },
     /** Returns false when there's nothing left to draw. */
-    updateMonster(dt: number, x: number, z: number, winding: boolean, frozen: boolean, slowed: boolean, effects: Effects): boolean {
+    updateMonster(dt: number, x: number, z: number, winding: boolean, frozen: boolean, slowed: boolean, shielded: boolean, effects: Effects): boolean {
       if (gone >= 0) {
         gone += dt;
         if (!swimming) { return false; }
         const before = actor.y;
         actor.y = -9 * gone * gone;
-        actor.update(dt, actor.x, actor.z, null, 0, false, false, effects);
+        actor.update(dt, actor.x, actor.z, null, 0, false, false, false, effects);
         if (before > SWAMP_Y && actor.y <= SWAMP_Y) { effects.splash(actor.x, actor.z); }
         return actor.y > SWAMP_Y - actor.height;
       }
@@ -188,7 +202,7 @@ export function createMonster(root: Container3D, kind: MonsterKind) {
           circle.scale.set(SLAM_RADIUS * windup, 0.01, SLAM_RADIUS * windup);
         }
       }
-      actor.update(dt, x, z, null, windup, frozen, slowed, effects);
+      actor.update(dt, x, z, null, windup, frozen, slowed, shielded, effects);
       return true;
     },
     destroyAll() {

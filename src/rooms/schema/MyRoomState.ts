@@ -18,6 +18,8 @@ export const Player = schema({
   /** 0 to 3: the color of the robe. */
   robe: t.uint8(),
   hp: t.uint8(),
+  /** Soaks up damage until it runs out. */
+  shield: t.uint8(),
   /** Seconds until they're back, while `alive` is false. */
   respawn: t.uint8(),
   aim: t.float32(),
@@ -27,7 +29,7 @@ export const Player = schema({
   x: t.number(), y: t.number(),
   vx: t.number(), vy: t.number(),
   kx: t.number(), ky: t.number(),
-  slow: t.number(), frozen: t.number(),
+  slow: t.number(), frozen: t.number(), dizzy: t.number(),
   ice: t.boolean(),
   alive: t.boolean(),
 }, "Player");
@@ -36,20 +38,23 @@ export type Player = SchemaType<typeof Player>;
 export const Monster = schema({
   kind: t.string<MonsterKind>(),
   hp: t.int16(),
+  shield: t.uint8(),
   x: t.float32(), y: t.float32(),
   slowed: t.boolean(),
   frozen: t.boolean(),
   /** About to hit. */
   windup: t.boolean(),
-  /** Lost its target in steam. */
+  /** Lost its target, in steam or by confusion. */
   lost: t.boolean(),
 }, "Monster");
 export type Monster = SchemaType<typeof Monster>;
 
-/** A steam cloud or an ice rink. */
+/** A steam cloud, an ice rink or an illusion of a wizard. */
 export const Zone = schema({
-  kind: t.string<"steam" | "ice">(),
+  kind: t.string<"steam" | "ice" | "decoy">(),
   x: t.float32(), y: t.float32(),
+  /** Whose illusion it is. */
+  robe: t.uint8(),
 }, "Zone");
 export type Zone = SchemaType<typeof Zone>;
 

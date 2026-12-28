@@ -1,14 +1,16 @@
 import assert from "assert";
-import { ELEMENTS, nameOf, place, solve, touches } from "../src/shared/spells.js";
+import { ELEMENTS, describe as describeMix, isMix, nameOf, place, solve, touches } from "../src/shared/spells.js";
 
 const mixes = ELEMENTS.flatMap((a, i) => [a, ...ELEMENTS.slice(i).flatMap((b, j) => [a + b, ...ELEMENTS.slice(i + j).map((c) => a + b + c)])]);
 
 describe("mixing", () => {
-  it("has 34 mixes, and the order never matters", () => {
-    assert.strictEqual(new Set(mixes).size, 34);
+  it("makes a spell with its own name for all 119 mixes, and the order never matters", () => {
+    assert.strictEqual(new Set(mixes).size, 119);
+    assert.strictEqual(new Set(mixes.map(nameOf)).size, 119);
     for (const mix of mixes) {
       assert.deepStrictEqual(solve(mix), solve([...mix].reverse().join("")));
-      assert.ok(nameOf(mix));
+      assert.strictEqual(nameOf(mix), nameOf([...mix].reverse().join("")));
+      assert.ok(isMix(mix) && describeMix(mix));
     }
   });
 
@@ -17,6 +19,14 @@ describe("mixing", () => {
     const spell = solve("ffl");
     assert.deepStrictEqual([spell.damage, spell.heal, spell.push], [30, 15, 0]);
     assert.deepStrictEqual([solve("ii").slow, solve("iii").slow, solve("iii").freeze], [2, 0, 2]);
+  });
+
+  it("does the same with shield, death and illusion", () => {
+    assert.deepStrictEqual(["s", "ssw", "dd", "vvf", "sdv"].map((mix) => solve(mix).shape), ["dome", "dome", "scythe", "mirage", "blast"]);
+    const spell = solve("sdv");
+    assert.deepStrictEqual([spell.shield, spell.damage, spell.drain, spell.dizzy, spell.decoy], [15, 10, 10, 1, 2]);
+    assert.strictEqual(nameOf("ffw"), "Big Soggy Fireball");
+    assert.strictEqual(nameOf("sd"), "Armored Deadly Blast");
   });
 
   it("knows the four specials", () => {
@@ -34,6 +44,10 @@ describe("mixing", () => {
     assert.ok(touches(jet, 7.9, 0.7, 0) && !touches(jet, 8.1, 0, 0) && !touches(jet, 4, 0.8, 0) && !touches(jet, -1, 0, 0));
     const cone = place("cone", false, 0, 0, 0, 3, 0);
     assert.ok(touches(cone, 0, 4.9, 0) && touches(cone, 2, 3.9, 0) && !touches(cone, 3, 3, 0) && !touches(cone, 0, 5.1, 0));
+    const scythe = place("scythe", false, 0, 0, 3, 0, 0);
+    assert.ok(touches(scythe, 3.9, 0, 0) && touches(scythe, 1, 3, 0) && !touches(scythe, 0, 3, 0) && !touches(scythe, 4.1, 0, 0));
+    const dome = place("dome", false, 1, 1, 9, 9, 0);
+    assert.deepStrictEqual([dome.cx, dome.cy], [1, 1]);
     const far = place("blast", false, 0, 0, 40, 0, 0);
     assert.strictEqual(far.cx, 10);
     assert.ok(touches(far, 12.9, 0, 0) && !touches(far, 13.1, 0, 0));

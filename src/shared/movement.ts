@@ -10,7 +10,7 @@ export interface Body {
   /** What spells pushed it with. It fades by itself. */
   kx: number; ky: number;
   /** Seconds left. */
-  slow: number; frozen: number;
+  slow: number; frozen: number; dizzy: number;
   /** Standing on an ice rink, which the server decides. */
   ice: boolean;
 }
@@ -78,6 +78,7 @@ export function moveBody(body: Body, dirX: number, dirY: number, speed: number, 
 
   body.slow = Math.max(0, body.slow - dt);
   body.frozen = Math.max(0, body.frozen - dt);
+  body.dizzy = Math.max(0, body.dizzy - dt);
 }
 
 /** Pushes a body `distance` meters along a unit direction, if nothing stops it. */
@@ -92,6 +93,7 @@ export function shove(body: Body, dirX: number, dirY: number, distance: number) 
  */
 export function stepWizard(wizard: WizardBody, input: MoveInputLike, dt: number): void {
   if (!wizard.alive) { return; }
-  const diagonal = input.moveX !== 0 && input.moveY !== 0 ? Math.SQRT1_2 : 1;
-  moveBody(wizard, input.moveX * diagonal, input.moveY * diagonal, WIZARD_SPEED, WIZARD_R, dt);
+  // confused wizards walk backwards
+  const scale = (input.moveX !== 0 && input.moveY !== 0 ? Math.SQRT1_2 : 1) * (wizard.dizzy > 0 ? -1 : 1);
+  moveBody(wizard, input.moveX * scale, input.moveY * scale, WIZARD_SPEED, WIZARD_R, dt);
 }

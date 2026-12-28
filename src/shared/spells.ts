@@ -1,6 +1,53 @@
-/** Fire, Water, Frost (`i` for ice) and Life. A mix is one to three of these letters, in any order. */
-export const ELEMENTS = ["f", "w", "i", "l"] as const;
-export type Element = (typeof ELEMENTS)[number];
+/** `ball` bursts, `jet`, `cone` and `scythe` start at the caster, `dome` is around them, the rest appear at the aim point. */
+export type Shape = "ball" | "jet" | "cone" | "ring" | "dome" | "scythe" | "mirage" | "blast";
+
+/** What copies of an element add up to. */
+export interface Effects {
+  damage: number; heal: number;
+  /** Meters. */
+  push: number;
+  /** Seconds. */
+  slow: number;
+  /** Damage it soaks up before health goes down. */
+  shield: number;
+  /** The most the caster gets back from each body it hurts. */
+  drain: number;
+  /** Seconds of walking backwards. Monsters wander instead. */
+  dizzy: number;
+  /** Seconds a copy of the caster stays, which monsters go after. */
+  decoy: number;
+}
+
+interface ElementRule {
+  name: string;
+  color: number;
+  /** For the menu: what it does. */
+  verb: string;
+  /** In a spell's name, when it isn't the most common element. */
+  adjective: string;
+  /** What the spell is and how it's called, when it is. */
+  shape: Shape; noun: string;
+  each: Partial<Effects>;
+}
+
+/**
+ * Every spell comes from this table: nothing is written per spell. A new element is one more row here, with a letter
+ * for its key, and a sign in `hud.ts`. Its shape, effects, name, description, key and colors follow.
+ */
+const RULES = {
+  f: { name: "Fire", color: 0xff6b2c, verb: "burns", adjective: "Burning", shape: "ball", noun: "Fireball", each: { damage: 15 } },
+  w: { name: "Water", color: 0x2e9bff, verb: "pushes", adjective: "Soggy", shape: "jet", noun: "Water Jet", each: { push: 3 } },
+  i: { name: "Frost", color: 0xb8f3ff, verb: "slows", adjective: "Frosty", shape: "cone", noun: "Frost Breath", each: { slow: 1 } },
+  l: { name: "Life", color: 0x5dff8f, verb: "heals", adjective: "Kindly", shape: "ring", noun: "Healing Ring", each: { heal: 15 } },
+  s: { name: "Shield", color: 0xffd23f, verb: "protects", adjective: "Armored", shape: "dome", noun: "Shield Dome", each: { shield: 15 } },
+  d: { name: "Death", color: 0x9b4dff, verb: "steals health", adjective: "Deadly", shape: "scythe", noun: "Reaper's Swipe", each: { damage: 10, drain: 10 } },
+  v: { name: "Illusion", color: 0xff8ae2, verb: "confuses", adjective: "Confusing", shape: "mirage", noun: "Mirage", each: { dizzy: 1, decoy: 2 } },
+} satisfies Record<string, ElementRule>;
+
+/** One letter each: `i` is Frost (ice) and `v` Illusion (vision). A mix is one to three of them, in any order. */
+export type Element = keyof typeof RULES;
+export const ELEMENTS = Object.keys(RULES) as Element[];
+export const ELEMENT_RULES: Record<Element, ElementRule> = RULES;
 
 export const MAX_MIX = 3;
 export const AIM_RANGE = 10;
@@ -11,68 +58,85 @@ export const STEAM_SECONDS = 3;
 export const STEAM_RADIUS = 3;
 export const ICE_SECONDS = 5;
 export const ICE_RADIUS = 2;
+export const SHIELD_SECONDS = 6;
 
-/** `ball` bursts, `jet` and `cone` start at the caster, `ring` and `blast` appear at the aim point. */
-export type Shape = "ball" | "jet" | "cone" | "ring" | "blast";
 export const JET_LENGTH = 8;
 export const JET_HALF = 0.75;
-export const CONE_LENGTH = 5;
-export const CONE_HALF_ANGLE = Math.PI / 6;
+/** The shapes that fan out from the caster. */
+export const FANS = {
+  cone: { length: 5, half: Math.PI / 6 },
+  scythe: { length: 4, half: (Math.PI * 5) / 12 },
+};
 /** How far the shapes with a center reach from it. */
-export const RADIUS = { ball: 2, ring: 3, blast: 3 };
+export const RADIUS = { ball: 2, ring: 3, dome: 3, mirage: 2.5, blast: 3 };
 
-export interface Spell {
+/** These leave out their caster, and push along the aim. */
+export const fromCaster = (shape: Shape): shape is "jet" | "cone" | "scythe" => shape === "jet" || shape === "cone" || shape === "scythe";
+
+export interface Spell extends Effects {
   shape: Shape;
-  damage: number; heal: number;
-  /** Meters. */
-  push: number;
   /** Seconds. */
-  slow: number; freeze: number;
+  freeze: number;
   steam: boolean; shatter: boolean; ice: boolean; oops: boolean;
 }
 
-export const isMix = (value: unknown): value is string => typeof value === "string" && /^[fwil]{1,3}$/.test(value);
+const MIX = new RegExp(`^[${ELEMENTS.join("")}]{1,${MAX_MIX}}$`);
+export const isMix = (value: unknown): value is string => typeof value === "string" && MIX.test(value);
+
+/** The elements in a mix, and those it has the most of. */
+function parts(mix: string) {
+  const count = (element: Element) => mix.split(element).length - 1;
+  const present = ELEMENTS.filter((element) => count(element) > 0);
+  const most = Math.max(...present.map(count));
+  return { present, most, leaders: present.filter((element) => count(element) === most) };
+}
 
 /** Every rule about mixing, in one place. */
 export function solve(mix: string): Spell {
-  const count = { f: 0, w: 0, i: 0, l: 0 };
-  for (const element of mix) { count[element as Element]++; }
-  const most = Math.max(...Object.values(count));
-  const leaders = ELEMENTS.filter((element) => count[element] === most);
-  const oops = count.f > 0 && count.w > 0 && count.l > 0;
+  const { leaders } = parts(mix);
+  const sum: Effects = { damage: 0, heal: 0, push: 0, slow: 0, shield: 0, drain: 0, dizzy: 0, decoy: 0 };
+  for (const element of mix) {
+    for (const [effect, amount] of Object.entries(ELEMENT_RULES[element as Element].each)) { sum[effect as keyof Effects] += amount; }
+  }
+  const has = (elements: string) => [...elements].every((element) => mix.includes(element));
+  const oops = has("fwl");
+  const frozen = mix === "iii";
   return {
-    shape: leaders.length > 1 ? "blast" : ({ f: "ball", w: "jet", i: "cone", l: "ring" } as const)[leaders[0]],
-    damage: count.f * 15,
-    heal: count.l * 15,
-    push: count.w * 3,
-    slow: count.i === 3 ? 0 : count.i,
-    freeze: count.i === 3 ? 2 : 0,
+    ...sum,
+    shape: leaders.length > 1 ? "blast" : ELEMENT_RULES[leaders[0]].shape,
+    slow: frozen ? 0 : sum.slow,
+    freeze: frozen ? 2 : 0,
     oops,
-    steam: count.f > 0 && count.w > 0 && !oops, // the oops replaces the steam
-    shatter: count.f > 0 && count.i > 0,
-    ice: count.w > 0 && count.i > 0,
+    steam: has("fw") && !oops, // the oops replaces the steam
+    shatter: has("fi"),
+    ice: has("wi"),
   };
 }
 
-const SHAPE_NAMES: Record<Shape, string> = {
-  ball: "Fireball", jet: "Water Jet", cone: "Frost Breath", ring: "Healing Ring", blast: "Blast",
-};
-
+/** "Big Soggy Fireball": how much of the main element, then the others, then what it is. */
 export function nameOf(mix: string): string {
-  const spell = solve(mix);
-  if (spell.oops) { return "OOPS!"; }
-  const extras = [spell.steam && "Steam", spell.shatter && "Shatter", spell.ice && "Ice Rink"].filter(Boolean);
-  return [...extras, SHAPE_NAMES[spell.shape]].join(" + ");
+  if (solve(mix).oops) { return "OOPS!"; }
+  const { present, most, leaders } = parts(mix);
+  const main = leaders.length === 1 ? leaders[0] : null;
+  const others = present.filter((element) => element !== main).map((element) => ELEMENT_RULES[element].adjective);
+  return [["Big", "Huge"][most - 2], ...others, main ? ELEMENT_RULES[main].noun : "Blast"].filter(Boolean).join(" ");
 }
 
 export function describe(mix: string): string {
   const spell = solve(mix);
   return [
     spell.damage && `${spell.damage} damage`,
+    spell.drain && `steals up to ${spell.drain}`,
     spell.oops ? "everyone flies" : spell.push && `${spell.push} m push`,
     spell.slow && `${spell.slow} s slow`,
     spell.freeze && `${spell.freeze} s freeze`,
     spell.heal && `${spell.heal} healing`,
+    spell.shield && `${spell.shield} shield`,
+    spell.dizzy && `${spell.dizzy} s confusion`,
+    spell.decoy && `${spell.decoy} s decoy`,
+    spell.steam && "Steam",
+    spell.shatter && "Shatter",
+    spell.ice && "Ice Rink",
   ].filter(Boolean).join(", ");
 }
 
@@ -84,21 +148,25 @@ export function place(shape: Shape, self: boolean, x: number, y: number, aimX: n
   const dy = aimY - y;
   const distance = Math.hypot(dx, dy);
   const angle = distance > 0.01 ? Math.atan2(dy, dx) : fallback;
-  const reach = self ? 0 : shape === "jet" ? JET_LENGTH / 2 : shape === "cone" ? CONE_LENGTH / 2 : Math.min(distance, AIM_RANGE);
+  const reach = self || shape === "dome" ? 0
+    : shape === "jet" ? JET_LENGTH / 2
+    : fromCaster(shape) ? FANS[shape].length / 2
+    : Math.min(distance, AIM_RANGE);
   return { shape, self, x, y, angle, cx: x + Math.cos(angle) * reach, cy: y + Math.sin(angle) * reach };
 }
 
-/** Whether a spell touches a round body. Jets and cones leave out their caster, which the room takes care of. */
+/** Whether a spell touches a round body. Those from the caster leave them out, which the room takes care of. */
 export function touches(spell: Placed, x: number, y: number, radius: number): boolean {
   const center = Math.hypot(x - spell.cx, y - spell.cy);
   if (spell.self) { return center <= SELF_RADIUS + radius; }
-  if (spell.shape !== "jet" && spell.shape !== "cone") { return center <= RADIUS[spell.shape] + radius; }
+  if (!fromCaster(spell.shape)) { return center <= RADIUS[spell.shape] + radius; }
   const dx = x - spell.x;
   const dy = y - spell.y;
   const along = dx * Math.cos(spell.angle) + dy * Math.sin(spell.angle);
   const across = Math.abs(dy * Math.cos(spell.angle) - dx * Math.sin(spell.angle));
   if (spell.shape === "jet") { return along >= -radius && along <= JET_LENGTH + radius && across <= JET_HALF + radius; }
-  if (Math.hypot(dx, dy) > CONE_LENGTH + radius || along < -radius) { return false; }
-  // distance to the cone's side, so a body counts as soon as its edge is in
-  return across * Math.cos(CONE_HALF_ANGLE) - along * Math.sin(CONE_HALF_ANGLE) <= radius;
+  const { length, half } = FANS[spell.shape];
+  if (Math.hypot(dx, dy) > length + radius || along < -radius) { return false; }
+  // distance to the fan's side, so a body counts as soon as its edge is in
+  return across * Math.cos(half) - along * Math.sin(half) <= radius;
 }

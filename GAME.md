@@ -6,10 +6,11 @@
 minutes. Survive wave 5 and everyone wins; if the cauldron breaks, everyone loses.
 
 **Core rule:** every spell affects everyone it touches: monsters, friends and you. Only the cauldron is immune to spells,
-so Life doesn't mend it either. Jets and cones start at the caster and leave them out.
+so Life doesn't mend it either. Jets, cones and scythes start at the caster and leave them out.
 
-**Mixing:** queue 1 to 3 elements, repeats allowed, in any order. That makes 34 mixes, all solved by rule
-(`src/shared/spells.ts`):
+**Mixing:** queue 1 to 3 elements, repeats allowed, in any order. That makes 119 mixes. **No spell is made by
+hand:** shape, effects, name, description and colors all come from one table, `RULES` in `src/shared/spells.ts`. A new
+element is one more row there, plus a sign in `src/client/hud.ts`. Code is only needed for an effect or shape nothing has yet.
 
 | Element | Each copy adds |
 |---|---|
@@ -17,15 +18,26 @@ so Life doesn't mend it either. Jets and cones start at the caster and leave the
 | Water | 3 m of push |
 | Frost | 1 s of 50% slow; three copies freeze for 2 s instead |
 | Life | 15 healing, monsters included |
+| Shield | 15 shield for 6 s, which soaks up damage. Shields don't stack: the bigger one counts |
+| Death | 10 damage, and the caster gets up to 10 of the health each other body lost |
+| Illusion | 1 s of confusion (wizards walk backwards, monsters wander) and 2 s of a decoy of the caster |
+
+A decoy stands in the middle of what the spell covers. Monsters within 7 m go for it before any wizard, and it pops when
+hit. A wizard has one at a time. A spell's own shield comes after its damage, so it never blocks itself.
 
 The most common element sets the shape:
 - Fire: ball that flies to the aim point and bursts in a 2 m radius, sooner if it meets anyone or the cauldron
 - Water: 8 m long, 1.5 m wide jet
 - Frost: 5 m, 60° cone
 - Life: everything within 3 m of the aim point
+- Shield: dome, everything within 3 m of the caster. Its push leaves the caster where they are
+- Death: 4 m, 150° scythe swing
+- Illusion: everything within 2.5 m of the aim point
 - Tie for most: 3 m blast at the aim point
 
-Jets push along the aim, everything else pushes outward from its center. Aim range is 10 m. Casting empties the queue and
+Names are built the same way: size, the other elements, then the main one, such as "Big Soggy Fireball".
+
+Jets, cones and scythes push along the aim, everything else pushes outward from its center. Aim range is 10 m. Casting empties the queue and
 starts a 0.6 s cooldown. Self-cast (whatever the shape) applies the full effect to you and anyone within 1.5 m; its push
 launches you toward the cursor, so water doubles as a dash. Frozen wizards can't walk or cast.
 
@@ -37,12 +49,12 @@ launches you toward the cursor, so water doubles as a dash. Frozen wizards can't
 
 A mix with several of these pairs gets all of them: Fire + Water + Frost is Steam, Shatter and an Ice Rink.
 
-**Controls:** WASD (or arrows) moves, also while casting. The mouse aims. 1 to 4 add Fire, Water, Frost, Life. Left click
+**Controls:** WASD (or arrows) moves, also while casting. The mouse aims. 1 to 7 add Fire, Water, Frost, Life, Shield, Death, Illusion. Left click
 casts, right click self-casts, Q clears the queue. The ground shows what a left click would cover. A click during the
 cooldown casts as soon as it's over.
 
-**On phones and tablets:** the left thumb walks with a stick that appears where it lands. On the right are the four
-elements, Self and Cast. Tapping Cast goes for the nearest monster (a healing ring goes for the nearest hurt friend, or
+**On phones and tablets:** the left thumb walks with a stick that appears where it lands. On the right are the seven
+elements, Self and Cast. Tapping Cast goes for the nearest monster (a healing ring, or a mix of only Life and Shield, goes for the nearest hurt friend, or
 you); dragging it aims by hand, letting go casts, and dragging back to the middle calls it off. Self dashes the way you
 last walked or cast. The × beside the queue clears it. Both ways of holding the phone work. The game switches to
 whichever was used last, touch or mouse (`src/client/device.ts`).
@@ -70,7 +82,7 @@ everyone. Anyone can start the next run with one click.
 cauldron at the top. Everyone's queue also shows over their hat, so friends get a warning.
 On touch screens health is under the queue, which moves above the buttons when the phone is upright.
 
-**Later, if people ask:** PvP and team lobbies, more elements (death, void, shield), perks between waves, parkour
+**Later, if people ask:** PvP and team lobbies, more elements (void), perks between waves, parkour
 islands, levelling up. Sound isn't in yet either.
 
 ## Art direction
@@ -80,7 +92,8 @@ islands, levelling up. Sound isn't in yet either.
 **Palette:**
 - Outline `#1E1430`
 - Grass `#7BC950`, dirt `#9A6240`, swamp `#2F6F73`
-- Fire `#FF6B2C`, Water `#2E9BFF`, Frost `#B8F3FF`, Life `#5DFF8F`
+- Fire `#FF6B2C`, Water `#2E9BFF`, Frost `#B8F3FF`, Life `#5DFF8F`, Shield `#FFD23F`,
+  Death `#9B4DFF`, Illusion `#FF8AE2`
 - Player robes `#8E44EC`, `#FFC933`, `#FF5FA2`, `#F4F1E8`
 
 **Shape and scale:** wizards are 1.8 m tall, a third of it hat, with big hands and tiny feet. Boglings are 1 m, Shellbacks

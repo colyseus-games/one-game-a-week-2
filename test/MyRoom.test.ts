@@ -155,6 +155,54 @@ describe("testing your Colyseus app", () => {
     assert.strictEqual(b.hp, WIZARD_HP - 15);
   });
 
+  it("shields everyone in the dome, monsters too, until the shield is used up", async () => {
+    const { room, ana, bob, a, b } = await twoWizards();
+    Object.assign(b, { x: 5, y: 0 });
+    const beast = room.addBeast("shellback", 3, 2);
+    beast.rests = Infinity;
+    ana.send("cast", { mix: "ss", self: false, x: 9, y: 0 });
+    await until(room, "the dome is up", () => a.shield === 30);
+    assert.deepStrictEqual([b.shield, beast.state.shield], [30, 30]);
+    bob.send("cast", { mix: "fff", self: true, x: 9, y: 0 });
+    await until(room, "Bob burns himself", () => b.hp < WIZARD_HP);
+    assert.deepStrictEqual([b.hp, b.shield], [WIZARD_HP - 15, 0]);
+    await until(room, "the other shields fade", () => a.shield === 0 && beast.state.shield === 0);
+    assert.strictEqual(a.hp, WIZARD_HP);
+  });
+
+  it("gives the caster what death takes from others", async () => {
+    const { room, ana, a, b } = await twoWizards();
+    a.hp = 50;
+    b.hp = 15;
+    ana.send("cast", { mix: "dd", self: false, x: 9, y: 0 });
+    await until(room, "Bob is reaped", () => !b.alive);
+    assert.strictEqual(a.hp, 65, "only what Bob had left");
+  });
+
+  it("sends the confused backwards, and monsters after an illusion that pops when it's hit", async () => {
+    const { room, ana, bob, a, b } = await twoWizards();
+    ana.send("cast", { mix: "v", self: false, x: 6, y: 0 });
+    await until(room, "Bob is confused", () => b.dizzy > 0);
+    const input = bob.input<MoveInput>({ mode: "reliable" });
+    input.data.moveX = 1;
+    input.send();
+    await until(room, "Bob walks the wrong way", () => b.x !== 6);
+    assert.ok(b.x < 6);
+    Object.assign(b, { x: 0, y: -12 });
+    Object.assign(a, { x: 0, y: 12 });
+    const decoys = () => [...room.state.zones.values()].filter((zone) => zone.kind === "decoy");
+    assert.strictEqual(decoys().length, 1);
+    await until(room, "the cooldown ends and the first illusion fades", () => (room as any).time >= room.wizards.get(ana.sessionId).ready && decoys().length === 0);
+    Object.assign(a, { x: 6, y: 9 });
+    ana.send("cast", { mix: "vvv", self: false, x: 10, y: 0 });
+    await until(room, "a new illusion", () => decoys().length === 1);
+    const beast = room.addBeast("bogling", 13, 0);
+    const { x, y } = decoys()[0];
+    await until(room, "the Bogling pops it", () => decoys().length === 0, 150);
+    assert.ok(Math.hypot(beast.body.x - x, beast.body.y - y) < 2, "it went for the illusion");
+    assert.strictEqual(room.state.cauldron, CAULDRON_HP);
+  });
+
   it("brings back a wizard who fell in the swamp, and never lets one walk in", async () => {
     const { room, bob, ana, b } = await twoWizards();
     Object.assign(b, { x: ISLAND_R - 0.05, y: 3 - 0.05 });

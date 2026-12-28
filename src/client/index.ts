@@ -12,7 +12,7 @@ import { device } from "./device.js";
 import { createEffects } from "./effects.js";
 import { endpoint, markConnected } from "./endpoint.js";
 import { createHud, loadFont } from "./hud.js";
-import { loadModels } from "./models.js";
+import { ELEMENT_COLORS, loadModels } from "./models.js";
 import { createScene, type GameScene } from "./scene.js";
 import { createTouch, type Offset } from "./touch.js";
 
@@ -89,6 +89,8 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   const effects = createEffects(scene.view.root);
   const wizards = new Map<string, WizardActor>();
   const monsters = new Map<string, MonsterActor>();
+  /** Illusions of wizards. */
+  const decoys = new Map<string, WizardActor>();
   /** Beaten monsters that are still falling. */
   const falling = new Set<MonsterActor>();
 
@@ -100,17 +102,18 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   const input = room.input<MoveInput>({ mode: "reliable" });
 
   // messages can arrive before the first state has drawn anything
-  const whereIs = (id: string) => wizards.get(id) ?? monsters.get(id);
+  const whereIs = (id: string) => wizards.get(id) ?? monsters.get(id) ?? decoys.get(id);
   room.onMessage("cast", (event: CastEvent) => {
     effects.cast(event);
     wizards.get(event.by)?.jab();
     const { oops } = solve(event.mix);
-    for (const [id, health, push] of event.hits) {
+    for (const [id, health, push, soaked] of event.hits) {
       const actor = whereIs(id);
       if (!actor) { continue; }
       actor.squash(health < 0 ? 9 : 5);
       if (push > 0) { actor.hop(push); }
       if (health !== 0) { hud.float(health > 0 ? `+${health}` : `${-health}`, health > 0 ? 0x5dff8f : 0xffffff, actor.x, actor.height, actor.z, health < -40 ? 34 : 24); }
+      if (soaked > 0) { hud.float(`${soaked} blocked`, ELEMENT_COLORS.s, actor.x, actor.height + 0.5, actor.z, 18); }
       if (id === room.sessionId && (health < 0 || push > 0)) { scene.shake(0.5); }
     }
     if (oops) { hud.float("OOPS!", 0xff5fa2, event.cx, 1.5, event.cy, 44); }
@@ -121,7 +124,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     effects.slam(x, y);
     scene.shake(0.8);
   });
-  room.onMessage("strike", ({ by, target, damage }: StrikeEvent) => {
+  room.onMessage("strike", ({ by, target, damage, soaked }: StrikeEvent) => {
     whereIs(by)?.jab();
     whereIs(by)?.squash(-4);
     if (target === "cauldron") {
@@ -131,8 +134,10 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     }
     const actor = whereIs(target);
     actor?.squash(8);
-    if (actor) { hud.float(`${damage}`, 0xff6b2c, actor.x, actor.height, actor.z); }
-    if (target === room.sessionId) { scene.shake(0.5); }
+    if (actor && damage > 0) { hud.float(`${damage}`, 0xff6b2c, actor.x, actor.height, actor.z); }
+    if (actor && soaked > 0) { hud.float(`${soaked} blocked`, ELEMENT_COLORS.s, actor.x, actor.height + 0.5, actor.z, 18); }
+    if (decoys.has(target)) { hud.float("Fooled!", ELEMENT_COLORS.v, actor.x, actor.height, actor.z); }
+    if (target === room.sessionId && damage > 0) { scene.shake(0.5); }
   });
 
   // the first patch is what creates our own wizard
@@ -140,7 +145,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   const self = state.players.get(room.sessionId);
   predict.reconciler(self, {
     input,
-    fields: ["x", "y", "vx", "vy", "kx", "ky", "slow", "frozen", "ice", "alive"],
+    fields: ["x", "y", "vx", "vy", "kx", "ky", "slow", "frozen", "dizzy", "ice", "alive"],
     step: (ctx, predicted, command) => stepWizard(predicted, command, ctx.dt),
     smoothMs: 80,
     snap: 4,
@@ -164,8 +169,15 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     actor.beaten(effects);
     falling.add(actor);
   });
-  callbacks.onAdd("zones", (zone, id) => effects.addZone(id, zone.kind, zone.x, zone.y));
-  callbacks.onRemove("zones", (_zone, id) => effects.removeZone(id));
+  callbacks.onAdd("zones", (zone, id) => {
+    effects.addZone(id, zone.kind, zone.x, zone.y);
+    if (zone.kind === "decoy") { decoys.set(id, createWizard(scene.view.root, zone.robe)); }
+  });
+  callbacks.onRemove("zones", (_zone, id) => {
+    effects.removeZone(id);
+    decoys.get(id)?.destroy();
+    decoys.delete(id);
+  });
 
   scene.app.ticker.remove(idle);
   hud.hidePanel();
@@ -227,10 +239,10 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     },
     castOnSelf: () => cast(true, ahead(5)),
   });
-  /** What a tap on the cast button goes for: a hurt friend with a healing ring, or the nearest monster. */
+  /** What a tap on the cast button goes for: a hurt friend if the mix only helps, or the nearest monster. */
   const aimForMe = () => {
     if (!mix) { return { x: me.x + ahead(5).x, z: me.z + ahead(5).z }; }
-    const heals = solve(mix).shape === "ring";
+    const heals = solve(mix).shape === "ring" || /^[ls]+$/.test(mix);
     let best = heals ? me : { x: me.x + ahead(5).x, z: me.z + ahead(5).z };
     let nearest = AIM_RANGE + RADIUS.blast;
     const consider = (x: number, z: number) => {
@@ -249,7 +261,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
 
   addEventListener("keydown", (e) => {
     if (e.repeat || !canAct()) { return; }
-    const element = ELEMENTS[["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code)] ?? ELEMENTS[["Numpad1", "Numpad2", "Numpad3", "Numpad4"].indexOf(e.code)];
+    const element = ELEMENTS[Number(/^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1]) - 1];
     if (element) { addElement(element); }
     if (e.code === "KeyQ") { clearMix(); }
   });
@@ -286,7 +298,8 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     const moveX = axis(["KeyA", "ArrowLeft"], ["KeyD", "ArrowRight"]) || pad.x;
     const moveY = axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]) || pad.y;
     if (device.touch) {
-      if (moveX || moveY) { heading = Math.atan2(moveY, moveX); }
+      const way = self.dizzy > 0 ? -1 : 1; // the confused walk backwards
+      if (moveX || moveY) { heading = Math.atan2(moveY * way, moveX * way); }
       const drag = touch.aim();
       aim = drag ? { x: x + drag.x, z: y + drag.z } : aimForMe();
     } else {
@@ -325,17 +338,21 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       const mine = id === room.sessionId;
       const px = predict.value(player, "x");
       const py = predict.value(player, "y");
-      wizards.get(id)?.updateWizard(dt, px, py, mine ? facing : predict.value(player, "aim"), player.alive, player.frozen > 0, player.slow > 0, effects);
+      wizards.get(id)?.updateWizard(dt, px, py, mine ? facing : predict.value(player, "aim"), player.alive, player.frozen > 0, player.slow > 0, player.shield > 0, effects);
+      if (player.alive && player.dizzy > 0 && Math.random() < dt * 3) { hud.float("?", ELEMENT_COLORS.v, px, 1.8, py, 30); }
+    }
+    for (const [id, zone] of state.zones) {
+      decoys.get(id)?.updateWizard(dt, zone.x, zone.y, Math.PI / 2, true, false, false, false, effects);
     }
     for (const [id, monster] of state.monsters) {
-      monsters.get(id)?.updateMonster(dt, predict.value(monster, "x"), predict.value(monster, "y"), monster.windup, monster.frozen, monster.slowed, effects);
+      monsters.get(id)?.updateMonster(dt, predict.value(monster, "x"), predict.value(monster, "y"), monster.windup, monster.frozen, monster.slowed, monster.shield > 0, effects);
       if (monster.lost && Math.random() < dt * 1.5) {
         const actor = monsters.get(id);
         if (actor) { hud.float("?", 0xffc933, actor.x, actor.height, actor.z, 30); }
       }
     }
     for (const actor of falling) {
-      if (!actor.updateMonster(dt, 0, 0, false, false, false, effects)) {
+      if (!actor.updateMonster(dt, 0, 0, false, false, false, false, effects)) {
         actor.destroyAll();
         falling.delete(actor);
       }
