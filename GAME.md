@@ -41,6 +41,12 @@ A mix with several of these pairs gets all of them: Fire + Water + Frost is Stea
 casts, right click self-casts, Q clears the queue. The ground shows what a left click would cover. A click during the
 cooldown casts as soon as it's over.
 
+**On phones and tablets:** the left thumb walks with a stick that appears where it lands. On the right are the four
+elements, Self and Cast. Tapping Cast goes for the nearest monster (a healing ring goes for the nearest hurt friend, or
+you); dragging it aims by hand, letting go casts, and dragging back to the middle calls it off. Self dashes the way you
+last walked or cast. The × beside the queue clears it. Both ways of holding the phone work. The game switches to
+whichever was used last, touch or mouse (`src/client/device.ts`).
+
 **Health:** wizards have 100, the cauldron 300. At zero health or off the edge, a wizard respawns beside the cauldron
 after 3 s. Walking stops at the edge; only pushes and ice send anyone over it. Monsters pushed off the edge die.
 
@@ -62,6 +68,7 @@ everyone. Anyone can start the next run with one click.
 
 **Screen:** health bottom left, queue bottom center with the name and effects of the mix, elements bottom right, wave and
 cauldron at the top. Everyone's queue also shows over their hat, so friends get a warning.
+On touch screens health is under the queue, which moves above the buttons when the phone is upright.
 
 **Later, if people ask:** PvP and team lobbies, more elements (death, void, shield), perks between waves, parkour
 islands, levelling up. Sound isn't in yet either.
@@ -81,7 +88,8 @@ islands, levelling up. Sound isn't in yet either.
 monsters. Outlines are about 3 px on screen.
 
 **Light and camera:** warm late-afternoon sun from the upper left, soft shadows, glowing spells. Each player has their own
-camera, tilted 55° down, following their wizard and showing about 20 m across.
+camera, tilted 55° down, following their wizard and showing about 20 m across
+(13 m on a phone held upright).
 
 **Assets:** a mix.
 - **Blender:** wizard, monsters and cauldron, all original: `scripts/art/characters.py`

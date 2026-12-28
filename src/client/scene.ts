@@ -2,11 +2,13 @@ import { AmbientLight, Box, CylinderGeometry, DirectionalLight, Geometry3D, Mesh
 import { OutlinePass } from "@pixi/3d/extras";
 import { Application, Point } from "pixi.js";
 import { DOCK_END, DOCK_HALF, ISLAND_R, OBSTACLES } from "../shared/constants.js";
+import { device } from "./device.js";
 import { glow, INK, makeModel, part, toon, type ModelName } from "./models.js";
 
 /** The island floats this far above the swamp. */
 export const SWAMP_Y = -2.6;
 const ACROSS = 20; // meters the camera shows
+const ACROSS_UPRIGHT = 13; // at least, on a phone held upright
 const DISTANCE = 26;
 const TILT = (55 * Math.PI) / 180;
 
@@ -169,7 +171,7 @@ export async function createScene() {
 
   const view = new View3D({
     autoResize: true,
-    shadowQuality: "high",
+    shadowQuality: device.touch ? "medium" : "high",
     passes: [new OutlinePass({ width: 0.045, color: INK })],
   });
   app.stage.addChild(view);
@@ -213,9 +215,11 @@ export function furnish(view: View3D) {
       shake = Math.max(0, shake - dt * 1.5);
       const [sx, sz] = [Math.sin(time * 71) * shake * 0.4, Math.cos(time * 83) * shake * 0.4];
       const aspect = view.width / view.height;
-      camera.fov = (2 * Math.atan(ACROSS / 2 / DISTANCE / Math.max(1, aspect)) * 180) / Math.PI;
-      camera.position.set(focus.x + sx, Math.sin(TILT) * DISTANCE, focus.z + sz + Math.cos(TILT) * DISTANCE);
-      camera.lookAt({ x: focus.x + sx, y: 0, z: focus.z + sz });
+      camera.fov = (2 * Math.atan(Math.max(ACROSS / Math.max(1, aspect), ACROSS_UPRIGHT / aspect) / 2 / DISTANCE) * 180) / Math.PI;
+      // held upright, the thumb controls cover the lower part
+      const middle = focus.z + sz + (aspect < 0.8 ? 3.5 : 0);
+      camera.position.set(focus.x + sx, Math.sin(TILT) * DISTANCE, middle + Math.cos(TILT) * DISTANCE);
+      camera.lookAt({ x: focus.x + sx, y: 0, z: middle });
 
       cauldronHit = Math.max(0, cauldronHit - dt * 3);
       const wobble = Math.sin(cauldronHit * 18) * cauldronHit * 0.12;

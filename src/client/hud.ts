@@ -2,11 +2,27 @@ import { Container, Graphics, Text, type Application, type FederatedPointerEvent
 import { CAULDRON_HP, MONSTERS, WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
 import { COOLDOWN, ELEMENTS, MAX_MIX, describe, nameOf } from "../shared/spells.js";
 import type { MyRoomState } from "../rooms/schema/MyRoomState.js";
+import { device } from "./device.js";
 import { ELEMENT_COLORS, INK, ROBES } from "./models.js";
 
 const FONT = "Lilita One";
-const CREAM = 0xf4f1e8;
+export const CREAM = 0xf4f1e8;
 const NAMES: Record<string, string> = { f: "Fire", w: "Water", i: "Frost", l: "Life" };
+
+/** From the middle of the mix to the button that drops it, on touch screens. */
+export const CLEAR_X = 108;
+
+/** How the HUD is scaled, its size in its own units, and where the middle of the mix goes. */
+export function edgeLayout(width: number, height: number) {
+  const ui = device.touch
+    ? Math.max(0.75, Math.min(1.4, Math.min(width, height) / 430))
+    : Math.max(0.6, Math.min(1.25, Math.min(width / 1280, height / 720)));
+  const w = width / ui;
+  const h = height / ui;
+  // held upright, the thumb controls leave no room between them
+  const lift = device.touch && w < 725 ? 262 : 0;
+  return { ui, w, h, mixY: h - 63 - lift };
+}
 
 export const loadFont = async () => {
   const font = new FontFace(FONT, "url(assets/lilita-one.woff2)");
@@ -14,7 +30,7 @@ export const loadFont = async () => {
 };
 
 /** White letters with an ink outline, so they read on anything. */
-function label(size: number, fill = 0xffffff, text = "") {
+export function label(size: number, fill = 0xffffff, text = "") {
   return new Text({
     text, anchor: 0.5, resolution: Math.min(devicePixelRatio, 2) * 1.5,
     style: { fontFamily: FONT, fontSize: size, fill, stroke: { color: INK, width: Math.max(4, size * 0.2), join: "round" }, align: "center", padding: 8 },
@@ -22,7 +38,7 @@ function label(size: number, fill = 0xffffff, text = "") {
 }
 
 /** An element's sign, about 20 pixels tall. Each has its own shape, so color isn't the only way to tell. */
-function sign(g: Graphics, element: string, x: number, y: number, s: number) {
+export function sign(g: Graphics, element: string, x: number, y: number, s: number) {
   const color = ELEMENT_COLORS[element];
   const ink = { color: INK, width: 2.5 * Math.max(0.7, s), join: "round" as const };
   if (element === "f") {
@@ -92,6 +108,17 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   let panel: Container = null;
   let panelW = 0;
   let panelH = 0;
+  /** Builds the panel again, for when the screen turns. */
+  let build: (() => void) | null = null;
+  let builtFor = "";
+  const upright = () => app.screen.width < app.screen.height * 0.8;
+  const flat = () => app.screen.width > app.screen.height * 1.85 && app.screen.height < 520;
+  const screenKind = () => `${upright()} ${flat()} ${device.touch}`;
+  function open(how: () => void) {
+    build = how;
+    builtFor = screenKind();
+    how();
+  }
 
   function show(content: Container, w: number, h: number) {
     overlay.removeChildren().forEach((child) => child.destroy({ children: true }));
@@ -104,36 +131,42 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
     new Graphics().roundRect(-w / 2, -h / 2, w, h, 26).fill({ color: INK, alpha: 0.94 }).stroke({ color: 0xffc933, width: 4 });
 
   return {
-    showMenu(message: string, onPlay: () => void) {
+    showMenu: (message: string, onPlay: () => void) => open(() => {
+      const tall = upright();
       const menu = new Container();
-      const title = label(78, 0xffc933, "Oops, All Wizards");
-      title.y = -205;
+      const title = label(78, 0xffc933, tall ? "Oops,\nAll Wizards" : "Oops, All Wizards");
+      title.y = tall ? -270 : -205;
       title.rotation = -0.03;
-      const tagline = label(23, 0xffffff, message || "Protect the cauldron. Try not to hit your friends. You will.");
-      tagline.y = -135;
-      const back = board(700, 260);
-      back.y = 20;
+      const tagline = label(23, 0xffffff, message || `Protect the cauldron.${tall ? "\n" : " "}Try not to hit your friends. You will.`);
+      tagline.y = tall ? -145 : -135;
+      const back = board(tall ? 430 : 700, tall ? 330 : 260);
+      back.y = tall ? 70 : 20;
       const rows = new Graphics();
       ELEMENTS.forEach((element, i) => {
-        const x = -255 + i * 170;
-        sign(rows, element, x, -62, 1.7);
-        const name = label(20, ELEMENT_COLORS[element], `${i + 1}  ${NAMES[element]}`);
-        name.position.set(x, -28);
+        const x = (i - 1.5) * (tall ? 102 : 170);
+        const y = tall ? -45 : -62;
+        sign(rows, element, x, y, 1.7);
+        const name = label(20, ELEMENT_COLORS[element], device.touch ? NAMES[element] : `${i + 1}  ${NAMES[element]}`);
+        name.position.set(x, y + 34);
         const does = label(15, CREAM, { f: "burns", w: "pushes", i: "slows", l: "heals" }[element]);
-        does.position.set(x, -4);
+        does.position.set(x, y + 58);
         menu.addChild(name, does);
       });
-      const how = label(18, 0xffffff,
-        "Mix 1 to 3 elements, then left click to cast. Spells hit everyone.\nRight click casts on yourself: water makes it a dash!\nWASD to move, mouse to aim, Q to drop your mix");
-      how.y = 80;
+      const how = label(18, 0xffffff, device.touch ? (tall
+        ? "Left thumb walks.\nTap 1 to 3 elements to mix them,\nthen tap Cast, or drag it to aim.\nSpells hit everyone. Self casts on yourself:\nwater makes it a dash!"
+        : "Left thumb walks. Tap 1 to 3 elements to mix them,\nthen tap Cast, or drag it to aim. Spells hit everyone.\nSelf casts on yourself: water makes it a dash!")
+        : tall
+        ? "Mix 1 to 3 elements, then left click to cast.\nSpells hit everyone.\nRight click casts on yourself:\nwater makes it a dash!\nWASD to move, mouse to aim, Q to drop your mix"
+        : "Mix 1 to 3 elements, then left click to cast. Spells hit everyone.\nRight click casts on yourself: water makes it a dash!\nWASD to move, mouse to aim, Q to drop your mix");
+      how.y = tall ? 118 : 80;
       const play = button("Play", 0x8e44ec, onPlay);
-      play.y = 200;
+      play.y = tall ? 285 : 200;
       menu.addChildAt(back, 0);
       menu.addChildAt(rows, 1);
       menu.addChild(title, tagline, how, play);
-      show(menu, 760, 520);
-    },
-    showMessage(text: string, action?: string, onClick?: () => void) {
+      show(menu, tall ? 460 : 760, tall ? 760 : 520);
+    }),
+    showMessage: (text: string, action?: string, onClick?: () => void) => open(() => {
       const box = new Container();
       const words = label(30, 0xffffff, text);
       box.addChild(board(Math.max(420, words.width + 80), action ? 200 : 110), words);
@@ -144,39 +177,50 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         box.addChild(go);
       }
       show(box, 640, 240);
-    },
-    showResults(state: MyRoomState, onAgain: () => void) {
+    }),
+    showResults: (state: MyRoomState, onAgain: () => void) => open(() => {
       const won = state.phase === "won";
       const count = state.awards.length;
-      const h = 200 + count * 62;
+      const tall = upright();
+      const columns = flat() ? 2 : 1;
+      const cell = tall ? 440 : columns === 2 ? 450 : 680;
+      const rowH = tall ? 82 : 62;
+      const h = (tall ? 215 : 200) + Math.ceil(count / columns) * rowH;
       const box = new Container();
-      const title = label(56, won ? 0x5dff8f : 0xff6b2c, won ? "The cauldron lives!" : "The cauldron broke!");
+      const title = label(tall ? 44 : 56, won ? 0x5dff8f : 0xff6b2c, won ? "The cauldron lives!" : "The cauldron broke!");
       title.y = -h / 2 + 10;
-      const sub = label(19, CREAM, won ? "All five waves, and only some of the damage was yours" : `You got to wave ${state.wave} of ${WAVES}. Nobody saw who did it`);
-      sub.y = -h / 2 + 62;
-      box.addChild(board(680, h), title, sub);
+      const sub = label(19, CREAM, won
+        ? `All five waves,${tall ? "\n" : " "}and only some of the damage was yours`
+        : `You got to wave ${state.wave} of ${WAVES}.${tall ? "\n" : " "}Nobody saw who did it`);
+      sub.y = -h / 2 + (tall ? 66 : 62);
+      box.addChild(board(cell * columns, h), title, sub);
       [...state.awards].forEach((award, i) => {
-        const y = -h / 2 + 116 + i * 62;
+        const y = -h / 2 + (tall ? 146 : 116) + Math.floor(i / columns) * rowH;
+        const left = (cell * columns) / -2 + (i % columns) * cell;
         const hat = new Graphics().poly([-24, 14, 24, 14, 12, 8, 3, -22, -12, 8]).fill(ROBES[award.robe]).stroke({ color: INK, width: 3, join: "round" });
-        hat.position.set(-290, y);
+        hat.position.set(left + (tall ? 40 : 50), y);
         const what = label(22, 0xffc933, award.title);
         what.anchor.set(0, 0.5);
-        what.position.set(-250, y - 11);
+        what.position.set(left + (tall ? 78 : 90), y - (tall ? 24 : 11));
         const detail = label(15, CREAM, award.detail);
         detail.anchor.set(0, 0.5);
-        detail.position.set(-250, y + 14);
+        detail.position.set(left + (tall ? 78 : 90), y + (tall ? 23 : 14));
         const who = label(22, 0xffffff, award.name);
-        who.anchor.set(1, 0.5);
-        who.scale.set(Math.min(1, 220 / who.width));
-        who.position.set(300, y);
+        // upright, there's only room for the name on a line of its own
+        who.anchor.set(tall ? 0 : 1, 0.5);
+        who.scale.set(Math.min(1, (tall ? 330 : columns === 2 ? 130 : 220) / who.width));
+        who.position.set(tall ? left + 78 : left + cell - 25, y);
         box.addChild(hat, what, detail, who);
       });
       const again = button("Again!", 0x8e44ec, onAgain);
       again.y = h / 2 - 8;
       box.addChild(again);
-      show(box, 720, h + 80);
+      show(box, cell * columns + (tall ? 20 : 40), h + 80);
+    }),
+    hidePanel() {
+      build = null;
+      show(null, 0, 0);
     },
-    hidePanel() { show(null, 0, 0); },
     banner(text: string, color = 0xffffff) {
       banner.text = text;
       banner.style.fill = color;
@@ -203,7 +247,9 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
     /** `place` tells where on the ground something is drawn, or nothing if it isn't. */
     update(dt: number, state: MyRoomState | null, selfId: string, mix: string, cooldown: number, place: (id: string) => { x: number; y: number; z: number } | null) {
       const { width, height } = app.screen;
-      const ui = Math.max(0.6, Math.min(1.25, Math.min(width / 1280, height / 720)));
+      const { ui, w, h, mixY } = edgeLayout(width, height);
+      const { touch } = device;
+      if (build && builtFor !== screenKind()) { open(build); }
       if (panel) {
         const fit = Math.min(1.3, width / panelW, height / panelH);
         panel.position.set(width / 2, height / 2);
@@ -247,8 +293,6 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
 
       const me = state.players.get(selfId);
       edges.scale.set(ui);
-      const w = width / ui;
-      const h = height / ui;
       lines.clear();
       wave.position.set(w / 2, 26);
       const waveText = state.wave === WAVES ? "Final wave" : `Wave ${state.wave} of ${WAVES}`;
@@ -259,9 +303,11 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       bar(lines, w / 2, 100, 300, 20, state.cauldron / CAULDRON_HP, state.cauldron > 100 ? 0x5dff8f : 0xff6b2c);
 
       if (me) {
-        health.position.set(100, h - 52);
+        const middle = touch ? w / 2 : 130;
+        const healthY = touch ? mixY + 47 : h - 26;
+        health.position.set(touch ? middle : 100, touch ? healthY : h - 52);
         health.text = `${me.hp} health`;
-        bar(lines, 130, h - 26, 220, 24, me.hp / WIZARD_HP, me.hp > 30 ? 0x5dff8f : 0xff6b2c);
+        bar(lines, middle, healthY, touch ? 170 : 220, 24, me.hp / WIZARD_HP, me.hp > 30 ? 0x5dff8f : 0xff6b2c);
         respawn.position.set(w / 2, h / 2);
         respawn.text = me.alive ? "" : `Back in ${me.respawn}`;
       }
@@ -270,19 +316,21 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       const x = w / 2 + Math.sin(shake * 25) * shake * 8;
       for (let i = 0; i < MAX_MIX; i++) {
         const sx = x + (i - 1) * 56;
-        lines.roundRect(sx - 25, h - 88, 50, 50, 14).fill({ color: INK, alpha: 0.75 }).stroke({ color: cooldown > 0 ? 0x6a5694 : CREAM, width: 3 });
-        if (mix[i]) { sign(lines, mix[i], sx, h - 63, 1.6); }
+        lines.roundRect(sx - 25, mixY - 25, 50, 50, 14).fill({ color: INK, alpha: 0.75 }).stroke({ color: cooldown > 0 ? 0x6a5694 : CREAM, width: 3 });
+        if (mix[i]) { sign(lines, mix[i], sx, mixY, 1.6); }
       }
-      if (cooldown > 0) { bar(lines, w / 2, h - 28, 160, 10, 1 - cooldown / COOLDOWN, CREAM); }
+      if (cooldown > 0 && !touch) { bar(lines, w / 2, h - 28, 160, 10, 1 - cooldown / COOLDOWN, CREAM); }
       keys.forEach((key, i) => {
+        key.visible = !touch;
+        if (touch) { return; }
         const kx = w - 118;
         const ky = h - 112 + i * 27;
         sign(lines, ELEMENTS[i], kx - 18, ky, 0.9);
         key.anchor.set(0, 0.5);
         key.position.set(kx, ky);
       });
-      spellName.position.set(w / 2, h - 134);
-      spellText.position.set(w / 2, h - 109);
+      spellName.position.set(w / 2, mixY - 71);
+      spellText.position.set(w / 2, mixY - 46);
       if (mix !== shown) {
         shown = mix;
         spellName.text = mix ? nameOf(mix) : "";
@@ -293,7 +341,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       banner.visible = bannerAge < 2.2;
       banner.position.set(w / 2, h * 0.3);
       banner.alpha = Math.min(1, (2.2 - bannerAge) * 2);
-      banner.scale.set(1 + Math.max(0, 0.25 - bannerAge) * 2);
+      banner.scale.set((w < 600 ? 0.7 : 1) * (1 + Math.max(0, 0.25 - bannerAge) * 2));
       status.position.set(w / 2, 140);
     },
   };

@@ -3,16 +3,18 @@ import { Predict } from "@colyseus/sdk/predict";
 import type { default as server } from "../app.config.js";
 import type { CastEvent, ShotEvent, StrikeEvent } from "../rooms/MyRoom.js";
 import type { MoveInput } from "../rooms/schema/MyRoomState.js";
-import { WAVES } from "../shared/constants.js";
+import { WAVES, WIZARD_HP } from "../shared/constants.js";
 import { stepWizard } from "../shared/movement.js";
-import { COOLDOWN, ELEMENTS, MAX_MIX, place, solve } from "../shared/spells.js";
+import { AIM_RANGE, COOLDOWN, ELEMENTS, MAX_MIX, RADIUS, place, solve } from "../shared/spells.js";
 import { createAccount } from "./account.js";
 import { createMonster, createWizard, type MonsterActor, type WizardActor } from "./actors.js";
+import { device } from "./device.js";
 import { createEffects } from "./effects.js";
 import { endpoint, markConnected } from "./endpoint.js";
 import { createHud, loadFont } from "./hud.js";
 import { loadModels } from "./models.js";
 import { createScene, type GameScene } from "./scene.js";
+import { createTouch, type Offset } from "./touch.js";
 
 const client = new ColyseusSDK<typeof server>(endpoint);
 const account = createAccount(client);
@@ -180,10 +182,13 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   let mix = "";
   let cooldown = 0;
   /** A click during the cooldown counts as soon as it's over. */
-  let waiting: { self: boolean; until: number } | null = null;
+  let waiting: { self: boolean; until: number; offset: Offset | null } | null = null;
   let mouseX = scene.app.screen.width / 2;
   let mouseY = scene.app.screen.height / 2 + 100;
   let aim = { x: 0, z: 1 };
+  /** Where our wizard is drawn, and the way it last walked or cast. */
+  let me = { x: self.x, z: self.y };
+  let heading = Math.PI / 2;
   let now = performance.now() / 1000;
 
   const canAct = () => !leaving && (phase === "break" || phase === "wave") && self.alive;
@@ -191,28 +196,72 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     mix = value;
     room.send("mix", mix);
   };
-  const cast = (onSelf: boolean) => {
+  /** `offset` is where to from the wizard, for touch. Without it, the spell goes to `aim`. */
+  const cast = (onSelf: boolean, offset: Offset | null = null) => {
     if (!mix) { hud.refuse(); return; }
-    if (cooldown > 0 || self.frozen > 0) { waiting = { self: onSelf, until: now + COOLDOWN }; return; }
+    if (cooldown > 0 || self.frozen > 0) { waiting = { self: onSelf, until: now + COOLDOWN, offset }; return; }
     waiting = null;
-    room.send("cast", { mix, self: onSelf, x: aim.x, y: aim.z });
+    const to = offset ? { x: me.x + offset.x, z: me.z + offset.z } : aim;
+    if (device.touch && Math.hypot(to.x - me.x, to.z - me.z) > 0.1) { heading = Math.atan2(to.z - me.z, to.x - me.x); }
+    room.send("cast", { mix, self: onSelf, x: to.x, y: to.z });
     wizards.get(room.sessionId)?.jab();
     mix = ""; // the server empties what it shows by itself
     cooldown = COOLDOWN;
   };
 
+  const addElement = (element: string) => {
+    if (mix.length < MAX_MIX) { setMix(mix + element); } else { hud.refuse(); }
+  };
+  const clearMix = () => {
+    if (!mix) { return; }
+    waiting = null;
+    setMix("");
+  };
+  const ahead = (meters: number): Offset => ({ x: Math.cos(heading) * meters, z: Math.sin(heading) * meters });
+  const touch = createTouch(scene.app, {
+    element: addElement,
+    clear: clearMix,
+    cast: (offset) => {
+      if (!offset) { aim = aimForMe(); }
+      cast(false, offset);
+    },
+    castOnSelf: () => cast(true, ahead(5)),
+  });
+  /** What a tap on the cast button goes for: a hurt friend with a healing ring, or the nearest monster. */
+  const aimForMe = () => {
+    if (!mix) { return { x: me.x + ahead(5).x, z: me.z + ahead(5).z }; }
+    const heals = solve(mix).shape === "ring";
+    let best = heals ? me : { x: me.x + ahead(5).x, z: me.z + ahead(5).z };
+    let nearest = AIM_RANGE + RADIUS.blast;
+    const consider = (x: number, z: number) => {
+      const distance = Math.hypot(x - me.x, z - me.z);
+      if (distance < nearest) { nearest = distance; best = { x, z }; }
+    };
+    if (heals) {
+      for (const [id, player] of state.players) {
+        if (id !== room.sessionId && player.alive && player.hp < WIZARD_HP) { consider(predict.value(player, "x"), predict.value(player, "y")); }
+      }
+    } else {
+      for (const monster of state.monsters.values()) { consider(predict.value(monster, "x"), predict.value(monster, "y")); }
+    }
+    return best;
+  };
+
   addEventListener("keydown", (e) => {
     if (e.repeat || !canAct()) { return; }
     const element = ELEMENTS[["Digit1", "Digit2", "Digit3", "Digit4"].indexOf(e.code)] ?? ELEMENTS[["Numpad1", "Numpad2", "Numpad3", "Numpad4"].indexOf(e.code)];
-    if (element) {
-      if (mix.length < MAX_MIX) { setMix(mix + element); } else { hud.refuse(); }
-    }
-    if (e.code === "KeyQ" && mix) { waiting = null; setMix(""); }
+    if (element) { addElement(element); }
+    if (e.code === "KeyQ") { clearMix(); }
   });
   const canvas = scene.app.canvas;
   addEventListener("contextmenu", (e) => e.preventDefault());
-  addEventListener("pointermove", (e) => { mouseX = e.clientX; mouseY = e.clientY; });
+  addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch") { return; }
+    mouseX = e.clientX;
+    mouseY = e.clientY;
+  });
   canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch") { return; }
     mouseX = e.clientX;
     mouseY = e.clientY;
     if (!canAct() || (e.button !== 0 && e.button !== 2)) { return; }
@@ -230,14 +279,24 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     // the ticker leaves out time on slow computers, and the server's cooldown doesn't
     const passed = performance.now() / 1000 - now;
     now += passed;
-    aimAtMouse();
     const x = predict.value(self, "x");
     const y = predict.value(self, "y");
-    const facing = Math.atan2(aim.z - y, aim.x - x);
+    me = { x, z: y };
+    const pad = touch.move();
+    const moveX = axis(["KeyA", "ArrowLeft"], ["KeyD", "ArrowRight"]) || pad.x;
+    const moveY = axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]) || pad.y;
+    if (device.touch) {
+      if (moveX || moveY) { heading = Math.atan2(moveY, moveX); }
+      const drag = touch.aim();
+      aim = drag ? { x: x + drag.x, z: y + drag.z } : aimForMe();
+    } else {
+      aimAtMouse();
+    }
+    const facing = Math.hypot(aim.x - x, aim.z - y) > 0.1 ? Math.atan2(aim.z - y, aim.x - x) : heading;
     if (!leaving) {
       for (let i = 0; i < steps; i++) {
-        input.data.moveX = axis(["KeyA", "ArrowLeft"], ["KeyD", "ArrowRight"]);
-        input.data.moveY = axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]);
+        input.data.moveX = moveX;
+        input.data.moveY = moveY;
         input.data.aim = facing;
         input.send();
       }
@@ -260,7 +319,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     cooldown = Math.max(0, cooldown - passed);
     if (!self.alive) { mix = ""; waiting = null; }
     if (waiting && now > waiting.until + 2) { waiting = null; }
-    if (waiting && cooldown === 0 && self.frozen === 0) { cast(waiting.self); }
+    if (waiting && cooldown === 0 && self.frozen === 0) { cast(waiting.self, waiting.offset); }
 
     for (const [id, player] of state.players) {
       const mine = id === room.sessionId;
@@ -285,9 +344,10 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     effects.preview(mix, mix && canAct() ? place(solve(mix).shape, false, x, y, aim.x, aim.z, facing) : null);
     effects.update(dt);
     // look a little ahead, toward the mouse
-    const ahead = self.alive ? 0.12 : 0;
-    scene.update(dt, x + (aim.x - x) * ahead, y + (aim.z - y) * ahead, 8);
+    const lead = self.alive ? 0.12 : 0;
+    scene.update(dt, x + (aim.x - x) * lead, y + (aim.z - y) * lead, 8);
     hud.update(dt, state, room.sessionId, mix, cooldown, placeOf);
+    touch.update(!leaving && (phase === "break" || phase === "wave"), canAct(), mix, cooldown);
   });
   markConnected();
 }
