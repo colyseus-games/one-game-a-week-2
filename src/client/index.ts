@@ -19,6 +19,7 @@ import { createHud, loadFont } from "./hud.js";
 import { ELEMENT_COLORS, loadModels } from "./models.js";
 import { createScene, type GameScene } from "./scene.js";
 import { createTouch, type Offset } from "./touch.js";
+import { warmUp } from "./warmup.js";
 
 const client = new ColyseusSDK<typeof server>(endpoint);
 const account = createAccount(client);
@@ -45,6 +46,8 @@ async function main() {
   const loading = document.getElementById("loading");
   await Promise.all([loadModels(), loadFont()]);
   const scene = await createScene();
+  scene.update(0, 0, 0); // points the camera
+  warmUp(scene);
   const hud = createHud(scene.app, scene.toScreen);
   let started = false;
 

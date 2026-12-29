@@ -66,6 +66,16 @@ try {
     const page = await (await browser.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
     page.on("pageerror", (err) => problems.push(`${name}: ${err.message}`));
     page.on("console", (msg) => msg.type() === "error" && problems.push(`${name}: ${msg.text()} ${msg.location().url}`));
+    // counts the 3D shaders that compile after the menu shows: each is a dropped frame, and belongs in warmup.ts
+    await page.addInitScript(() => {
+      const { shaderSource } = WebGL2RenderingContext.prototype;
+      window.lateShaders = [];
+      WebGL2RenderingContext.prototype.shaderSource = function (shader, source) {
+        const name = /#define SHADER_NAME (.*meshPipe.*)/.exec(source)?.[1];
+        if (name && document.documentElement.dataset.menu) { window.lateShaders.push(name); }
+        return shaderSource.call(this, shader, source);
+      };
+    });
     await page.goto(url);
     pages.push(page);
   }
@@ -82,6 +92,12 @@ try {
   await pages[0].waitForTimeout(1000);
   await pages[0].keyboard.up("d");
   await pages[1].screenshot({ path: `${OUT}/screenshot.png` });
+  for (const button of ["left", "right"]) { // a spell ahead, and one on yourself
+    await pages[0].keyboard.press("e");
+    await pages[0].mouse.click(800, 300, { button });
+    await pages[0].waitForTimeout(2000);
+  }
+  for (const name of new Set(await pages[0].evaluate(() => window.lateShaders))) { problems.push(`a shader compiled during play: ${name}`); }
   if (problems.length) throw new Error(problems.join("\n"));
   console.log("Smoke test passed: two players joined, no errors");
 } catch (err) {

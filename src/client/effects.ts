@@ -101,8 +101,6 @@ export function createEffects(root: Container3D) {
   const fades: Fade[] = [];
   const pieces = createPieces(root);
   const { add, ease, rise } = pieces;
-  // hidden in the cauldron, so the shader is ready before the first spell
-  add("blob", lookOf("f"), { x: 0, y: 0.8, z: 0, w: 0.05, life: 0.2 });
   const shots = new Map<number, Shot>();
   const zones = new Map<string, { kind: string; x: number; y: number; r: number; mesh?: Mesh3D; ground?: Piece[]; next: number }>();
   const threats: Threat[] = [];
