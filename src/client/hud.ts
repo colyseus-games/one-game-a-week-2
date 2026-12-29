@@ -1,7 +1,8 @@
 import { Container, Graphics, Text, type Application, type FederatedPointerEvent, type Point } from "pixi.js";
 import { CAULDRON_HP, MONSTERS, WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
-import { COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, describe, nameOf } from "../shared/spells.js";
+import { COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, describe, nameOf, type Element } from "../shared/spells.js";
 import type { MyRoomState } from "../rooms/schema/MyRoomState.js";
+import { CARDS, missing, type Cards } from "./advice.js";
 import { device } from "./device.js";
 import { ELEMENT_COLORS, INK, ROBES } from "./models.js";
 
@@ -97,10 +98,20 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   const status = label(22, 0xffc933);
   const respawn = label(34);
   edges.addChild(lines, wave, note, potLabel, health, spellName, spellText, banner, status, respawn);
-  const keys = ELEMENTS.map((element, i) => {
-    const key = label(15, CREAM, `${i + 1} ${ELEMENT_RULES[element].name}`);
+  const keys = ELEMENTS.map((element) => {
+    const key = label(15, CREAM, `${ELEMENT_RULES[element].key}  ${ELEMENT_RULES[element].name}`);
     edges.addChild(key);
     return key;
+  });
+  const helper = label(15, 0xffc933, "Try a combo");
+  helper.anchor.set(0, 0.5);
+  edges.addChild(helper);
+  const cardTexts = Array.from({ length: CARDS }, () => {
+    const texts = { name: label(17), does: label(13, CREAM), keys: Array.from({ length: MAX_MIX }, () => label(13, CREAM)) };
+    texts.name.anchor.set(0, 0.5);
+    texts.does.anchor.set(0, 0.5);
+    edges.addChild(texts.name, texts.does, ...texts.keys);
+    return texts;
   });
   const overlay = new Container();
   app.stage.addChild(world, edges, overlay);
@@ -156,7 +167,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         const x = ((i % perRow) - (inRow - 1) / 2) * (tall ? 102 : 116);
         const y = tall ? -96 + row * 94 : -62;
         sign(rows, element, x, y, 1.7);
-        const name = label(20, ELEMENT_COLORS[element], device.touch ? ELEMENT_RULES[element].name : `${i + 1} ${ELEMENT_RULES[element].name}`);
+        const name = label(20, ELEMENT_COLORS[element], device.touch ? ELEMENT_RULES[element].name : `${ELEMENT_RULES[element].key}  ${ELEMENT_RULES[element].name}`);
         name.position.set(x, y + 34);
         const does = label(15, CREAM, ELEMENT_RULES[element].verb);
         does.position.set(x, y + 58);
@@ -166,8 +177,8 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         ? "Left thumb walks.\nTap 1 to 3 elements to mix them,\nthen tap Cast, or drag it to aim.\nSpells hit everyone. Self casts on yourself:\nwater makes it a dash!"
         : "Left thumb walks. Tap 1 to 3 elements to mix them,\nthen tap Cast, or drag it to aim. Spells hit everyone.\nSelf casts on yourself: water makes it a dash!")
         : tall
-        ? "Mix 1 to 3 elements, then left click to cast.\nSpells hit everyone.\nRight click casts on yourself:\nwater makes it a dash!\nWASD to move, mouse to aim, Q to drop your mix"
-        : "Mix 1 to 3 elements, then left click to cast. Spells hit everyone.\nRight click casts on yourself: water makes it a dash!\nWASD to move, mouse to aim, Q to drop your mix");
+        ? "Mix 1 to 3 elements, then left click to cast.\nSpells hit everyone.\nRight click casts on yourself:\nwater makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix"
+        : "Mix 1 to 3 elements, then left click to cast. Spells hit everyone.\nRight click casts on yourself: water makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix");
       how.y = tall ? 170 : 80;
       const play = button("Play", 0x8e44ec, onPlay);
       play.y = tall ? 320 : 200;
@@ -255,7 +266,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       names.delete(id);
     },
     /** `place` tells where on the ground something is drawn, or nothing if it isn't. */
-    update(dt: number, state: MyRoomState | null, selfId: string, mix: string, cooldown: number, place: (id: string) => { x: number; y: number; z: number } | null) {
+    update(dt: number, state: MyRoomState | null, selfId: string, mix: string, cooldown: number, cards: Cards, place: (id: string) => { x: number; y: number; z: number } | null) {
       const { width, height } = app.screen;
       const { ui, w, h, mixY } = edgeLayout(width, height);
       const { touch } = device;
@@ -340,6 +351,55 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         sign(lines, ELEMENTS[i], kx - 18, ky, 0.9);
         key.anchor.set(0, 0.5);
         key.position.set(kx, ky);
+      });
+
+      // the combo helper: every card has a fixed place, and so has everything on it
+      const cardW = touch ? 205 : 340;
+      const cardH = touch ? 34 : 48;
+      const cardX = touch ? 10 : 20;
+      const upright = touch && mixY !== h - 63;
+      // on phones in a free corner at the top, else over the health, and over the mix's name too if that comes close
+      const cardsY = touch ? (upright ? 146 : 34) : h - (w < 1060 ? 170 : 78) - CARDS * (cardH + 5);
+      helper.position.set(cardX + 4, cardsY - 13);
+      helper.text = mix ? "Your combo can become" : "Try a combo";
+      helper.visible = mix.length < MAX_MIX;
+      cardTexts.forEach((texts, i) => {
+        const card = cards[i];
+        const all = [texts.name, texts.does, ...texts.keys];
+        for (const text of all) { text.visible = false; }
+        if (!card) { return; }
+        const top = cardsY + i * (cardH + 5);
+        const rest = missing(card, mix);
+        const started = mix !== "" && rest !== null;
+        lines.roundRect(cardX, top, cardW, cardH, 12).fill({ color: INK, alpha: 0.75 })
+          .stroke({ color: started ? (rest === "" ? 0x5dff8f : 0xffc933) : 0x6a5694, width: 3 });
+        let queued = started ? mix : "";
+        [...card].forEach((element, j) => {
+          const sx = cardX + 22 + j * 29;
+          const done = queued.includes(element);
+          if (done) {
+            queued = queued.replace(element, "");
+            lines.roundRect(sx - 14, top + 3, 28, cardH - 6, 9).fill({ color: 0xffc933, alpha: 0.55 });
+          }
+          sign(lines, element, sx, top + (touch ? cardH / 2 : 17), 0.9);
+          const key = texts.keys[j];
+          key.visible = !touch;
+          key.text = ELEMENT_RULES[element as Element].key;
+          key.position.set(sx, top + 36);
+        });
+        const textX = cardX + 24 + MAX_MIX * 29;
+        // on phones a long name takes two lines, and there's no room for what it does
+        const name = nameOf(card);
+        const half = touch && name.length > 16 ? name.lastIndexOf(" ", name.length * 0.65) : -1;
+        texts.name.text = half > 0 ? `${name.slice(0, half)}\n${name.slice(half + 1)}` : name;
+        texts.name.style.fontSize = touch ? 14 : 17;
+        texts.name.style.align = "left";
+        texts.does.text = describe(card);
+        texts.name.visible = true;
+        texts.does.visible = !touch;
+        texts.name.position.set(textX, top + (touch ? cardH / 2 : 16));
+        texts.does.position.set(textX, top + 35);
+        for (const text of [texts.name, texts.does]) { text.scale.set(Math.min(1, (cardX + cardW - 4 - textX) / (text.width / text.scale.x))); }
       });
       spellName.position.set(w / 2, mixY - 71);
       spellText.position.set(w / 2, mixY - 46);

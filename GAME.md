@@ -49,8 +49,9 @@ launches you toward the cursor, so water doubles as a dash. Frozen wizards can't
 
 A mix with several of these pairs gets all of them: Fire + Water + Frost is Steam, Shatter and an Ice Rink.
 
-**Controls:** WASD (or arrows) moves, also while casting. The mouse aims. 1 to 7 add Fire, Water, Frost, Life, Shield, Death, Illusion. Left click
-casts, right click self-casts, Q clears the queue. The ground shows what a left click would cover. A click during the
+**Controls:** WASD (or arrows) moves, also while casting. The mouse aims. Q Fire, E Water, R Frost, F Life, X Shield, C Death
+and V Illusion are all in reach of the walking hand; 1 to 7 add the same elements in that order. Left click casts, right
+click self-casts, Space clears the queue. The ground shows what a left click would cover. A click during the
 cooldown casts as soon as it's over.
 
 **On phones and tablets:** the left thumb walks with a stick that appears where it lands. On the right are the seven
@@ -58,6 +59,12 @@ elements, Self and Cast. Tapping Cast goes for the nearest monster (a healing ri
 you); dragging it aims by hand, letting go casts, and dragging back to the middle calls it off. Self dashes the way you
 last walked or cast. The × beside the queue clears it. Both ways of holding the phone work. The game switches to
 whichever was used last, touch or mouse (`src/client/device.ts`).
+
+**Combo helper:** three cards with a mix each: its keys, name and effects. With an empty queue they're the three most useful
+spells right now, each a different shape, and change every 2 s at most. Once an element is queued, a card the queue can
+still become stays where it is with the pressed elements lit, and the others turn into other branches. A finished card
+turns green. Cards never move. What's useful is worked out from the spell rules, not listed per spell
+(`src/client/advice.ts`), so new elements join in by themselves.
 
 **Health:** wizards have 100, the cauldron 300. At zero health or off the edge, a wizard respawns beside the cauldron
 after 3 s. Walking stops at the edge; only pushes and ice send anyone over it. Monsters pushed off the edge die.
@@ -79,7 +86,7 @@ wizard moves instantly and is corrected smoothly.
 everyone. Anyone can start the next run with one click.
 
 **Screen:** health bottom left, queue bottom center with the name and effects of the mix, elements bottom right, wave and
-cauldron at the top. Everyone's queue also shows over their hat, so friends get a warning.
+cauldron at the top, combo helper above the health (top left on touch screens). Everyone's queue also shows over their hat, so friends get a warning.
 On touch screens health is under the queue, which moves above the buttons when the phone is upright.
 
 **Later, if people ask:** PvP and team lobbies, more elements (void), perks between waves, parkour

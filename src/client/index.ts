@@ -3,10 +3,11 @@ import { Predict } from "@colyseus/sdk/predict";
 import type { default as server } from "../app.config.js";
 import type { CastEvent, ShotEvent, StrikeEvent } from "../rooms/MyRoom.js";
 import type { MoveInput } from "../rooms/schema/MyRoomState.js";
-import { WAVES, WIZARD_HP } from "../shared/constants.js";
+import { WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
 import { stepWizard } from "../shared/movement.js";
-import { AIM_RANGE, COOLDOWN, ELEMENTS, MAX_MIX, RADIUS, place, solve } from "../shared/spells.js";
+import { AIM_RANGE, COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, RADIUS, place, solve } from "../shared/spells.js";
 import { createAccount } from "./account.js";
+import { createAdviser } from "./advice.js";
 import { createMonster, createWizard, type MonsterActor, type WizardActor } from "./actors.js";
 import { device } from "./device.js";
 import { createEffects } from "./effects.js";
@@ -48,7 +49,7 @@ async function main() {
   const idle = () => {
     const dt = Math.min(0.1, scene.app.ticker.deltaMS / 1000);
     scene.update(dt, 0, 0);
-    hud.update(dt, null, "", "", 0, () => null);
+    hud.update(dt, null, "", "", 0, [], () => null);
   };
   scene.app.ticker.add(idle);
   await account.ready;
@@ -260,10 +261,14 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   };
 
   addEventListener("keydown", (e) => {
-    if (e.repeat || !canAct()) { return; }
-    const element = ELEMENTS[Number(/^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1]) - 1];
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || !canAct()) { return; }
+    const element = ELEMENTS.find((each) => e.code === `Key${ELEMENT_RULES[each].key}`)
+      ?? ELEMENTS[Number(/^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1]) - 1];
     if (element) { addElement(element); }
-    if (e.code === "KeyQ") { clearMix(); }
+    if (e.code === "Space") {
+      e.preventDefault();
+      clearMix();
+    }
   });
   const canvas = scene.app.canvas;
   addEventListener("contextmenu", (e) => e.preventDefault());
@@ -281,6 +286,13 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     cast(e.button === 2);
   });
   const aimAtMouse = () => { aim = scene.pick(mouseX, mouseY) ?? aim; };
+
+  const adviser = createAdviser();
+  const situation = () => ({
+    me: { x: me.x, y: me.z, hp: self.hp, shield: self.shield },
+    friends: [...state.players].filter(([id, player]) => id !== room.sessionId && player.alive).map(([, player]) => player),
+    monsters: [...state.monsters.values()].map(({ kind, x, y, hp, shield, slowed, frozen }) => ({ kind: kind as MonsterKind, x, y, hp, shield, slowed: slowed || frozen })),
+  });
 
   const placeOf = (id: string) => whereIs(id) ?? null;
 
@@ -363,7 +375,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     // look a little ahead, toward the mouse
     const lead = self.alive ? 0.12 : 0;
     scene.update(dt, x + (aim.x - x) * lead, y + (aim.z - y) * lead, 8);
-    hud.update(dt, state, room.sessionId, mix, cooldown, placeOf);
+    hud.update(dt, state, room.sessionId, mix, cooldown, adviser(passed, mix, situation), placeOf);
     touch.update(!leaving && (phase === "break" || phase === "wave"), canAct(), mix, cooldown);
   });
   markConnected();

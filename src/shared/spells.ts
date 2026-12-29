@@ -20,6 +20,8 @@ export interface Effects {
 
 interface ElementRule {
   name: string;
+  /** On a keyboard, around WASD. The number keys work too, in the order of the table. */
+  key: string;
   color: number;
   /** For the menu: what it does. */
   verb: string;
@@ -31,17 +33,17 @@ interface ElementRule {
 }
 
 /**
- * Every spell comes from this table: nothing is written per spell. A new element is one more row here, with a letter
- * for its key, and a sign in `hud.ts`. Its shape, effects, name, description, key and colors follow.
+ * Every spell comes from this table: nothing is written per spell. A new element is one more row here, under a letter
+ * of its own, and a sign in `hud.ts`. Its shape, effects, name, description and colors follow.
  */
 const RULES = {
-  f: { name: "Fire", color: 0xff6b2c, verb: "burns", adjective: "Burning", shape: "ball", noun: "Fireball", each: { damage: 15 } },
-  w: { name: "Water", color: 0x2e9bff, verb: "pushes", adjective: "Soggy", shape: "jet", noun: "Water Jet", each: { push: 3 } },
-  i: { name: "Frost", color: 0xb8f3ff, verb: "slows", adjective: "Frosty", shape: "cone", noun: "Frost Breath", each: { slow: 1 } },
-  l: { name: "Life", color: 0x5dff8f, verb: "heals", adjective: "Kindly", shape: "ring", noun: "Healing Ring", each: { heal: 15 } },
-  s: { name: "Shield", color: 0xffd23f, verb: "protects", adjective: "Armored", shape: "dome", noun: "Shield Dome", each: { shield: 15 } },
-  d: { name: "Death", color: 0x9b4dff, verb: "steals health", adjective: "Deadly", shape: "scythe", noun: "Reaper's Swipe", each: { damage: 10, drain: 10 } },
-  v: { name: "Illusion", color: 0xff8ae2, verb: "confuses", adjective: "Confusing", shape: "mirage", noun: "Mirage", each: { dizzy: 1, decoy: 2 } },
+  f: { name: "Fire", key: "Q", color: 0xff6b2c, verb: "burns", adjective: "Burning", shape: "ball", noun: "Fireball", each: { damage: 15 } },
+  w: { name: "Water", key: "E", color: 0x2e9bff, verb: "pushes", adjective: "Soggy", shape: "jet", noun: "Water Jet", each: { push: 3 } },
+  i: { name: "Frost", key: "R", color: 0xb8f3ff, verb: "slows", adjective: "Frosty", shape: "cone", noun: "Frost Breath", each: { slow: 1 } },
+  l: { name: "Life", key: "F", color: 0x5dff8f, verb: "heals", adjective: "Kindly", shape: "ring", noun: "Healing Ring", each: { heal: 15 } },
+  s: { name: "Shield", key: "X", color: 0xffd23f, verb: "protects", adjective: "Armored", shape: "dome", noun: "Shield Dome", each: { shield: 15 } },
+  d: { name: "Death", key: "C", color: 0x9b4dff, verb: "steals health", adjective: "Deadly", shape: "scythe", noun: "Reaper's Swipe", each: { damage: 10, drain: 10 } },
+  v: { name: "Illusion", key: "V", color: 0xff8ae2, verb: "confuses", adjective: "Confusing", shape: "mirage", noun: "Mirage", each: { dizzy: 1, decoy: 2 } },
 } satisfies Record<string, ElementRule>;
 
 /** One letter each: `i` is Frost (ice) and `v` Illusion (vision). A mix is one to three of them, in any order. */
