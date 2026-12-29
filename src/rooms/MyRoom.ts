@@ -23,7 +23,7 @@ export interface CastEvent extends Placed { by: string; mix: string; hits: Hit[]
 export interface BoomEvent { kind: BurstKind | "bonk" | "bounce"; x: number; y: number; r: number; hits: Hit[]; }
 /** The boss, a lump of goo or a burning rock lands there in `seconds`. */
 export interface ThreatEvent { kind: "goo" | "leap" | "meteor"; by: string; x: number; y: number; r: number; seconds: number; }
-export interface ShotEvent { mix: string; id: number; x: number; y: number; tx: number; ty: number; }
+export interface ShotEvent { by: string; mix: string; id: number; x: number; y: number; tx: number; ty: number; }
 export interface StrikeEvent { by: string; target: string; damage: number; soaked: number; }
 
 /** Meters per second of the ball. */
@@ -279,7 +279,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     if (spell.shape === "ball" && !self) {
       const shot = { id: ++this.ids, by: id, mix, x: player.x, y: player.y, angle: placed.angle, left: Math.hypot(placed.cx - player.x, placed.cy - player.y) };
       this.shots.push(shot);
-      this.broadcast("shot", { mix, id: shot.id, x: shot.x, y: shot.y, tx: placed.cx, ty: placed.cy } satisfies ShotEvent);
+      this.broadcast("shot", { by: id, mix, id: shot.id, x: shot.x, y: shot.y, tx: placed.cx, ty: placed.cy } satisfies ShotEvent);
       return;
     }
     this.apply(id, mix, placed);

@@ -7,6 +7,7 @@ import type { BoomEvent, CastEvent, ShotEvent, ThreatEvent } from "../rooms/MyRo
 import { BEAM_HALF, GRANDS, type GrandKind } from "../shared/grands.js";
 import { createGrandEffects, isGrand, type Aim } from "./grands.js";
 import { ELEMENT_COLORS, glow } from "./models.js";
+import { createPreparations } from "./prepare.js";
 import { SWAMP_Y } from "./scene.js";
 import { createPieces, lookOf, plainLook, type Look, type Piece } from "./shaders.js";
 
@@ -223,10 +224,16 @@ export function createEffects(root: Container3D) {
   aim.mesh.visible = false;
 
   const grands = createGrandEffects(root, pieces, { burst, puff });
+  const preparations = createPreparations(pieces, { burst, puff });
 
   return {
     burst,
     puff,
+    /** Our own casts, until the server answers. */
+    prepare: preparations.start,
+    answer: preparations.answer,
+    dropPrepared: preparations.drop,
+    preparing: preparations.busy,
     grand: grands.cast,
     zap: grands.zap,
     moveZone: grands.move,
@@ -378,9 +385,10 @@ export function createEffects(root: Container3D) {
       for (const piece of zone?.ground ?? []) { piece.end(); }
       zones.delete(id);
     },
-    /** `aimOf` tells where a wizard stands and points, for beams. */
-    update(dt: number, aimOf: Aim) {
+    /** `aimOf` tells where a wizard stands and points, for beams. `me` is whose casts are prepared here. */
+    update(dt: number, aimOf: Aim, me = "") {
       time += dt;
+      preparations.update(dt, aimOf(me));
       pieces.update(dt);
       grands.update(dt, aimOf);
       for (let i = threats.length - 1; i >= 0; i--) {

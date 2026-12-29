@@ -30,6 +30,8 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
   let walking = 0;
   let turn = 0;
   let cast = 0;
+  let channeling = false;
+  let raised = 0;
   let lastX = NaN;
   let lastZ = NaN;
   let frost: Mesh3D = null;
@@ -55,6 +57,8 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
     },
     /** A quick jab with both hands. */
     jab() { cast = 1; },
+    /** Holds both hands up, for as long as a spell is on its way. */
+    channel(on: boolean) { channeling = on; },
     update(dt: number, x: number, z: number, facing: number | null, windup: number, frozen: boolean, slowed: boolean, shielded: boolean, effects: Effects) {
       const moved = Number.isNaN(lastX) ? 0 : Math.hypot(x - lastX, z - lastZ);
       if (facing === null && moved > 0.003) { facing = Math.atan2(z - lastZ, x - lastX); }
@@ -93,7 +97,8 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
 
       cast = Math.max(0, cast - dt * 4);
       const jab = Math.sin(cast * Math.PI);
-      const lift = airborne ? 2.4 : 0;
+      raised += ((channeling ? 1 : 0) - raised) * (1 - Math.exp(-28 * dt));
+      const lift = airborne ? 2.4 : raised * 1.7;
       handL?.rotation.set(-step * 0.7 * walking - jab * 1.4 - lift - windup * 1.8, 0, 0);
       handR?.rotation.set(step * 0.7 * walking - jab * 1.4 - lift - windup * 1.8, 0, 0);
       footL?.rotation.set(step * 0.9 * walking, 0, 0);

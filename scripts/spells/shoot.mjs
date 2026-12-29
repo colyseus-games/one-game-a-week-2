@@ -1,5 +1,6 @@
 // Draws spells into .smoke/spells.png, to look at them without playing: node scripts/spells/shoot.mjs ffw@0.2 hail@1.5
-// A name is a mix, a grand spell, a burst or a zone, then the seconds since it began. s0.2 is a fireball on its way, and
+// A name is a mix, a grand spell, a burst or a zone, then the seconds since it began. s0.2 is a fireball on its way, p0.2 a cast the
+// server hasn't answered yet, and
 // a mix with a minus is cast on yourself. Needs Chrome or Chromium.
 import { existsSync, mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";

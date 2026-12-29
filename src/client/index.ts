@@ -122,9 +122,14 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       if (id === room.sessionId && (health < 0 || push > 0)) { scene.shake(0.5); }
     }
   };
+  /** The server let someone cast. */
+  const thrown = (by: string, mix: string, self: boolean) => {
+    if (by === room.sessionId) { effects.answer(mix, self); }
+    wizards.get(by)?.jab();
+  };
   room.onMessage("cast", (event: CastEvent) => {
     effects.cast(event);
-    wizards.get(event.by)?.jab();
+    if (event.shape !== "ball" || event.self) { thrown(event.by, event.mix, event.self); } // balls were thrown before
     const { oops, size } = solve(event.mix);
     showHits(event.hits);
     if (event.by === room.sessionId && size > 1) { scene.shake((size - 1) * 0.9); }
@@ -140,7 +145,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   room.onMessage("grand", (event: GrandEvent) => {
     const caster = wizards.get(event.by);
     effects.grand(event, caster ? { x: caster.x, z: caster.z } : null);
-    caster?.jab();
+    thrown(event.by, GRANDS[event.kind].mix, false);
     if (caster) { hud.float(`${GRANDS[event.kind].name}!`, 0xffc933, caster.x, 2.6, caster.z, 38); }
     if (event.kind === "float") { for (const id of event.caught) { whereIs(id)?.leap(GRANDS.float.seconds, 3.2); } }
     if (event.by === room.sessionId) { scene.shake(0.5); }
@@ -160,7 +165,10 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     hud.banner("He's calling for help!", 0xff6b2c);
     scene.shake(0.8);
   });
-  room.onMessage("shot", (event: ShotEvent) => effects.shoot(event));
+  room.onMessage("shot", (event: ShotEvent) => {
+    effects.shoot(event);
+    thrown(event.by, event.mix, false);
+  });
   room.onMessage("burst", (id: number) => effects.burstShot(id));
   room.onMessage("slam", ({ x, y }: { x: number; y: number }) => {
     effects.slam(x, y);
@@ -264,7 +272,12 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     const to = offset ? { x: me.x + offset.x, z: me.z + offset.z } : aim;
     if (device.touch && Math.hypot(to.x - me.x, to.z - me.z) > 0.1) { heading = Math.atan2(to.z - me.z, to.x - me.x); }
     room.send("cast", { mix, self: onSelf, x: to.x, y: to.z });
-    wizards.get(room.sessionId)?.jab();
+    // the server's answer takes a while, so our wizard starts right away
+    const grand = onSelf ? null : grandNow(mix);
+    const { shape, size } = solve(mix);
+    const angle = Math.atan2(to.z - me.z, to.x - me.x);
+    effects.prepare(mix, grand ? placeGrand(grand, me.x, me.z, to.x, to.z, angle) : place(shape, onSelf, me.x, me.z, to.x, to.z, angle, size), grand);
+    wizards.get(room.sessionId)?.squash(3);
     if (self.wild === 0) { mix = ""; } // the server empties what it shows by itself
     cooldown = self.wild > 0 ? WILD_COOLDOWN : COOLDOWN;
   };
@@ -398,9 +411,11 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     }
     cooldown = Math.max(0, cooldown - passed);
     if (!self.alive) { mix = ""; waiting = null; }
+    if (!canAct()) { effects.dropPrepared(); }
     if (waiting && now > waiting.until + 2) { waiting = null; }
     if (waiting && cooldown === 0 && self.frozen === 0) { cast(waiting.self, waiting.offset); }
 
+    wizards.get(room.sessionId)?.channel(effects.preparing());
     for (const [id, player] of state.players) {
       const mine = id === room.sessionId;
       const px = predict.value(player, "x");
@@ -434,7 +449,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       const player = state.players.get(id);
       if (!player) { return null; }
       return { x: predict.value(player, "x"), z: predict.value(player, "y"), angle: id === room.sessionId ? facing : predict.value(player, "aim") };
-    });
+    }, room.sessionId);
     // look a little ahead, toward the mouse
     const lead = self.alive ? 0.12 : 0;
     scene.update(dt, x + (aim.x - x) * lead, y + (aim.z - y) * lead, 8);

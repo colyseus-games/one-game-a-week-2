@@ -43,9 +43,9 @@
         } else {
           const { shape, size } = solve(what.replace("-", ""));
           const placed = place(shape, what.endsWith("-"), -4, 6, 1, 6, 0, size);
-          if (seconds.startsWith("s")) { effects.shoot({ mix: what, id: 1, x: -4, y: 6, tx: 5, ty: 6 }); } else { effects.cast({ ...placed, by: "me", mix: what.replace("-", ""), hits: [] }); }
+          if (seconds.startsWith("p")) { effects.prepare(what.replace("-", ""), placed, null); } else if (seconds.startsWith("s")) { effects.shoot({ by: "me", mix: what, id: 1, x: -4, y: 6, tx: 5, ty: 6 }); } else { effects.cast({ ...placed, by: "me", mix: what.replace("-", ""), hits: [] }); }
         }
-        const until = Number(seconds.replace("s", ""));
+        const until = Number(seconds.replace(/[sp]/, ""));
         let next = 0.2;
         for (let time = 0; time < until; time += 1 / 60) {
           effects.update(1 / 60, () => from);

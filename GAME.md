@@ -91,6 +91,11 @@ and V Illusion are all in reach of the walking hand; 1 to 7 add the same element
 click self-casts, Space clears the queue, B opens the book of grand spells. The ground shows what a left click would cover. A click during the
 cooldown casts as soon as it's over.
 
+**Wind-up:** a cast shows on the caster's own screen at the click, before the server answers: raised hands around a lump of
+magic, sparks drawn into it, and a rune where the spell will be (jets, cones and scythes creep out of the hands instead).
+The real spell replaces it when the answer arrives, and a refused cast fizzles after 1.5 s. It's only for show: no hits,
+damage or delay (`src/client/prepare.ts`).
+
 **On phones and tablets:** the left thumb walks with a stick that appears where it lands. On the right are the seven
 elements, Self and Cast. Tapping Cast goes for the nearest monster (a healing ring, or a mix of only Life and Shield, goes for the nearest hurt friend, or
 you); dragging it aims by hand, letting go casts, and dragging back to the middle calls it off. Self dashes the way you
