@@ -29,6 +29,13 @@ describe("mixing", () => {
     assert.strictEqual(nameOf("sd"), "Armored Deadly Blast");
   });
 
+  it("gets bigger with every copy of the main element, and leaves something behind", () => {
+    assert.deepStrictEqual(["f", "ffw", "fff", "fw"].map((mix) => solve(mix).size), [1, 1.2, 1.4, 1]);
+    assert.deepStrictEqual(["f", "ff", "fff", "ll", "wwf"].map((mix) => [solve(mix).flames, solve(mix).garden]), [[0, 0], [2, 0], [3, 0], [0, 2], [0, 0]]);
+    const jet = place("jet", false, 0, 0, 5, 0, 0, 1.4);
+    assert.ok(touches(jet, 11, 1, 0) && !touches(jet, 11.3, 0, 0));
+  });
+
   it("knows the four specials", () => {
     const specials = (mix: string) => (["steam", "shatter", "ice", "oops"] as const).filter((special) => solve(mix)[special]);
     assert.deepStrictEqual(specials("fw"), ["steam"]);

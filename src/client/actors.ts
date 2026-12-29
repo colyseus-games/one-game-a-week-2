@@ -5,8 +5,8 @@ import type { Effects } from "./effects.js";
 import { ELEMENT_COLORS, makeModel, part, type ModelName } from "./models.js";
 import { SWAMP_Y } from "./scene.js";
 
-const MODELS: Record<MonsterKind, ModelName> = { bogling: "bogling", shellback: "shellback", boss: "grumblestump" };
-const HEIGHTS: Record<MonsterKind, number> = { bogling: 1.05, shellback: 1.6, boss: 5 };
+const MODELS: Record<MonsterKind, ModelName> = { bogling: "bogling", shellback: "shellback", popper: "popper", spitter: "spitter", boss: "grumblestump" };
+export const HEIGHTS: Record<MonsterKind, number> = { bogling: 1.05, shellback: 1.6, popper: 0.95, spitter: 1.35, boss: 5 };
 
 const block = new IcosahedronGeometry({ radius: 1, detail: 0 });
 const ice = new FlatMaterial({ baseColor: 0xb8f3ff, alphaMode: "blend", alpha: 0.6, passes: { outline: true } });
@@ -45,6 +45,12 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
       hopAge = 0;
       hopTime = 0.25 + distance * 0.07;
       hopHeight = distance * 0.28;
+    },
+    /** One long jump, `up` meters high. */
+    leap(seconds: number, up: number) {
+      hopAge = 0;
+      hopTime = seconds;
+      hopHeight = up;
     },
     /** A quick jab with both hands. */
     jab() { cast = 1; },
@@ -194,6 +200,8 @@ export function createMonster(root: Container3D, kind: MonsterKind) {
         return actor.y > SWAMP_Y - actor.height;
       }
       windup = winding ? Math.min(1, windup + dt / MONSTERS[kind].windup) : Math.max(0, windup - dt * 9);
+      // about to blow: it swells and shakes
+      if (kind === "popper" && windup > 0) { actor.squash(Math.sin(performance.now() / 25) * 2.5 * windup); }
       if (kind === "boss") {
         if (winding && !circle) { circle = new Mesh3D({ geometry: spot, material: warning, castShadow: false, renderOrder: 1, parent: root }); }
         if (!winding && circle) { circle.destroy(); circle = null; }

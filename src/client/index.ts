@@ -1,11 +1,12 @@
 import { ColyseusSDK, Callbacks } from "@colyseus/sdk";
 import { Predict } from "@colyseus/sdk/predict";
 import type { default as server } from "../app.config.js";
-import type { CastEvent, ShotEvent, StrikeEvent } from "../rooms/MyRoom.js";
+import type { BoomEvent, CastEvent, Hit, ShotEvent, StrikeEvent, ThreatEvent } from "../rooms/MyRoom.js";
 import type { MoveInput } from "../rooms/schema/MyRoomState.js";
-import { WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
+import { WIZARD_HP, type MonsterKind } from "../shared/constants.js";
 import { stepWizard } from "../shared/movement.js";
-import { AIM_RANGE, COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, RADIUS, place, solve } from "../shared/spells.js";
+import { AIM_RANGE, COOLDOWN, WILD_COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, RADIUS, place, solve } from "../shared/spells.js";
+import { THEMES } from "../shared/waves.js";
 import { createAccount } from "./account.js";
 import { createAdviser } from "./advice.js";
 import { createMonster, createWizard, type MonsterActor, type WizardActor } from "./actors.js";
@@ -104,11 +105,8 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
 
   // messages can arrive before the first state has drawn anything
   const whereIs = (id: string) => wizards.get(id) ?? monsters.get(id) ?? decoys.get(id);
-  room.onMessage("cast", (event: CastEvent) => {
-    effects.cast(event);
-    wizards.get(event.by)?.jab();
-    const { oops } = solve(event.mix);
-    for (const [id, health, push, soaked] of event.hits) {
+  const showHits = (hits: Hit[]) => {
+    for (const [id, health, push, soaked] of hits) {
       const actor = whereIs(id);
       if (!actor) { continue; }
       actor.squash(health < 0 ? 9 : 5);
@@ -117,7 +115,30 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       if (soaked > 0) { hud.float(`${soaked} blocked`, ELEMENT_COLORS.s, actor.x, actor.height + 0.5, actor.z, 18); }
       if (id === room.sessionId && (health < 0 || push > 0)) { scene.shake(0.5); }
     }
+  };
+  room.onMessage("cast", (event: CastEvent) => {
+    effects.cast(event);
+    wizards.get(event.by)?.jab();
+    const { oops, size } = solve(event.mix);
+    showHits(event.hits);
+    if (event.by === room.sessionId && size > 1) { scene.shake((size - 1) * 0.9); }
     if (oops) { hud.float("OOPS!", 0xff5fa2, event.cx, 1.5, event.cy, 44); }
+  });
+  room.onMessage("boom", (event: BoomEvent) => {
+    effects.boom(event);
+    showHits(event.hits);
+    if (event.kind === "bonk") { hud.float("Bonk!", 0xffc933, event.x, 1.8, event.y, 26); }
+    if (event.kind === "bounce") { hud.float("Boing!", ELEMENT_COLORS.s, event.x, 1.8, event.y, 26); }
+    if (event.kind === "popper" && Math.hypot(event.x - me.x, event.y - me.z) < 10) { scene.shake(0.45); }
+  });
+  room.onMessage("threat", (event: ThreatEvent) => {
+    const actor = whereIs(event.by);
+    effects.threat(event, { x: actor?.x ?? event.x, z: actor?.z ?? event.y });
+    if (event.kind === "leap") { actor?.leap(event.seconds, 7); } else { actor?.squash(8); }
+  });
+  room.onMessage("roar", () => {
+    hud.banner("He's calling for help!", 0xff6b2c);
+    scene.shake(0.8);
   });
   room.onMessage("shot", (event: ShotEvent) => effects.shoot(event));
   room.onMessage("burst", (id: number) => effects.burstShot(id));
@@ -141,6 +162,8 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     if (target === room.sessionId && damage > 0) { scene.shake(0.5); }
   });
 
+  /** Where our wizard is drawn. */
+  let me = { x: 0, z: 0 };
   // the first patch is what creates our own wizard
   await new Promise<void>((resolve) => room.onStateChange.once(() => resolve()));
   const self = state.players.get(room.sessionId);
@@ -167,11 +190,12 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     const actor = monsters.get(id);
     monsters.delete(id);
     if (!actor) { return; }
+    if (state.phase === "wave") { hud.beaten(); }
     actor.beaten(effects);
     falling.add(actor);
   });
   callbacks.onAdd("zones", (zone, id) => {
-    effects.addZone(id, zone.kind, zone.x, zone.y);
+    effects.addZone(id, zone.kind, zone.x, zone.y, zone.r);
     if (zone.kind === "decoy") { decoys.set(id, createWizard(scene.view.root, zone.robe)); }
   });
   callbacks.onRemove("zones", (_zone, id) => {
@@ -183,6 +207,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   scene.app.ticker.remove(idle);
   hud.hidePanel();
   let phase = "";
+  let wild = false;
   let leaving = false;
   room.onDrop(() => hud.status("Reconnecting…"));
   room.onReconnect(() => hud.status(""));
@@ -199,8 +224,8 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   let mouseX = scene.app.screen.width / 2;
   let mouseY = scene.app.screen.height / 2 + 100;
   let aim = { x: 0, z: 1 };
-  /** Where our wizard is drawn, and the way it last walked or cast. */
-  let me = { x: self.x, z: self.y };
+  me = { x: self.x, z: self.y };
+  /** The way our wizard last walked or cast. */
   let heading = Math.PI / 2;
   let now = performance.now() / 1000;
 
@@ -218,8 +243,8 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     if (device.touch && Math.hypot(to.x - me.x, to.z - me.z) > 0.1) { heading = Math.atan2(to.z - me.z, to.x - me.x); }
     room.send("cast", { mix, self: onSelf, x: to.x, y: to.z });
     wizards.get(room.sessionId)?.jab();
-    mix = ""; // the server empties what it shows by itself
-    cooldown = COOLDOWN;
+    if (self.wild === 0) { mix = ""; } // the server empties what it shows by itself
+    cooldown = self.wild > 0 ? WILD_COOLDOWN : COOLDOWN;
   };
 
   const addElement = (element: string) => {
@@ -336,11 +361,15 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
         hud.showResults(state, () => room.send("again"));
       } else {
         if (before === "won" || before === "lost") { hud.hidePanel(); }
-        if (phase === "wave") { hud.banner(state.wave === WAVES ? "Grumblestump is up!" : `Wave ${state.wave}`, state.wave === WAVES ? 0xff6b2c : 0xffffff); }
+        if (phase === "wave") { hud.banner(THEMES[state.theme].title, state.theme === "boss" ? 0xff6b2c : 0xffffff); }
         else if (before === "wave") { hud.banner("Wave cleared!", 0x5dff8f); }
       }
     }
 
+    if (self.wild > 0 !== wild) {
+      wild = self.wild > 0;
+      if (wild) { hud.banner("Wild magic! Keep casting!", 0xffc933); }
+    }
     cooldown = Math.max(0, cooldown - passed);
     if (!self.alive) { mix = ""; waiting = null; }
     if (waiting && now > waiting.until + 2) { waiting = null; }
@@ -370,7 +399,8 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       }
     }
 
-    effects.preview(mix, mix && canAct() ? place(solve(mix).shape, false, x, y, aim.x, aim.z, facing) : null);
+    effects.preview(mix, mix && canAct() ? place(solve(mix).shape, false, x, y, aim.x, aim.z, facing, solve(mix).size) : null);
+    effects.docks(state.docks);
     effects.update(dt);
     // look a little ahead, toward the mouse
     const lead = self.alive ? 0.12 : 0;

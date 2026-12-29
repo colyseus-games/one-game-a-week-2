@@ -36,7 +36,7 @@ function expected({ me, monsters }: Situation): { foes: Foe[]; weight: number } 
 
 /** Roughly how much good a spell does in points of health, aimed at `to`. */
 function worth(spell: Spell, to: { x: number; y: number }, { me, friends }: Situation, foes: Foe[], weight: number) {
-  const at = place(spell.shape, false, me.x, me.y, to.x, to.y, 0);
+  const at = place(spell.shape, false, me.x, me.y, to.x, to.y, 0, spell.size);
   let good = 0;
   let drained = 0;
   let fooled = 0;
@@ -49,6 +49,7 @@ function worth(spell: Spell, to: { x: number; y: number }, { me, friends }: Situ
     good += dealt;
     if (dealt >= foe.hp) { good += 15; continue; }
     good -= Math.min(stats.hp - foe.hp, spell.heal) + spell.shield * 0.8;
+    good += spell.flames * 5 - spell.garden * 4;
     good += (foe.slowed ? 0 : spell.slow * 4 + spell.freeze * 10) + spell.dizzy * 6 + (spell.steam ? 5 : 0) + (spell.oops ? 6 : 0);
     if (spell.oops || !spell.push) { continue; }
     const outX = foe.x - at.cx;

@@ -2,7 +2,7 @@
 
 ## The game
 
-**Goal:** 1 to 4 wizards protect a cauldron on a floating swamp island through 5 waves of monsters. A run lasts 6 to 8
+**Goal:** 1 to 4 wizards protect a cauldron on a floating swamp island through 5 waves of monsters. A run lasts 5 to 8
 minutes. Survive wave 5 and everyone wins; if the cauldron breaks, everyone loses.
 
 **Core rule:** every spell affects everyone it touches: monsters, friends and you. Only the cauldron is immune to spells,
@@ -35,6 +35,24 @@ The most common element sets the shape:
 - Illusion: everything within 2.5 m of the aim point
 - Tie for most: 3 m blast at the aim point
 
+**Bigger mixes are bigger:** two copies of the main element make its shape 1.2 times the size, three make it 1.4 times.
+Two or more of Fire as the main element leave flames where they land, and Life a healing garden: 1 s for each copy, 5
+damage or healing twice a second to everyone inside.
+
+**Chain reactions:** every element starts one, and links follow each other after 0.18 s. The numbers are `BURSTS` in
+`src/shared/constants.ts`. They hit wizards too (with less damage), and give the kill to whoever started it.
+- Fire: flames, and Poppers that go off
+- Water: **Bonk.** A flung monster that runs into another, a rock or the cauldron takes 12 damage, and so does the monster
+  it hits. A flung wizard bowls monsters over without getting hurt, so a dash is an attack
+- Frost: a slowed or frozen monster that's beaten bursts into shards, 20 damage around it
+- Life: the garden
+- Shield: monsters that hit a shield bounce 3 m back
+- Death: a monster beaten by a mix with Death lets out souls, 20 damage around it
+- Illusion: a decoy that's hit goes off: 15 damage to monsters, and everyone near flies 5 m
+
+**Wild stars:** the first drops after 8 beaten monsters, then one every 7 plus 3 per player. Whoever walks over it gets 6 s
+of wild magic: half the cooldown, and the mix stays in the queue, so every click casts it again.
+
 Names are built the same way: size, the other elements, then the main one, such as "Big Soggy Fireball".
 
 Jets, cones and scythes push along the aim, everything else pushes outward from its center. Aim range is 10 m. Casting empties the queue and
@@ -66,18 +84,30 @@ still become stays where it is with the pressed elements lit, and the others tur
 turns green. Cards never move. What's useful is worked out from the spell rules, not listed per spell
 (`src/client/advice.ts`), so new elements join in by themselves.
 
-**Health:** wizards have 100, the cauldron 300. At zero health or off the edge, a wizard respawns beside the cauldron
+**Health:** wizards have 100, the cauldron 300. The cauldron gets 40 back after every wave. At zero health or off the edge, a wizard respawns beside the cauldron
 after 3 s. Walking stops at the edge; only pushes and ice send anyone over it. Monsters pushed off the edge die.
 
 **Monsters** walk to the cauldron, but chase wizards within 4 m. Every attack has a short windup to get away from:
 - **Bogling:** 30 health, fast, 5 damage per hit
 - **Shellback:** 90 health, slow, 15 damage, takes half push
-- **Grumblestump:** wave 5 boss, 500 health however many play, takes quarter push, ground slam hits a 4 m radius for 25
-  damage. A red circle shows it coming
+- **Popper:** 20 health, fast. Blows up beside a wizard or the cauldron, or when beaten: 2.6 m, 40 damage to monsters, 20 to
+  wizards, 15 to the cauldron. Freezing one stops its fuse, and in the swamp it fizzles out
+- **Spitter:** 40 health, stops 6 m away and lobs goo for 10 damage. A red circle shows where it lands, 1.1 s ahead
+- **Grumblestump:** wave 5 boss, 700 health plus 300 for every player after the first, takes quarter push, ground slam hits a
+  4 m radius for 25 damage. A red circle shows it coming. He jumps at a random wizard every 9 s, sooner when hurt, and calls
+  for Poppers and Boglings at two thirds and one third of his health. When he's beaten, everyone else leaves
 
-Waves 1 to 4 bring 4, 6, 8 and 10 monsters per player; one in four is a Shellback from wave 2. Wave 5 is the boss plus 3
-Boglings per player. They arrive in packs, and the next one hurries when nobody is left to fight. There are 8 s between
-waves. How many play is counted when a wave starts.
+**Waves** are one table, `src/shared/waves.ts`: a new kind of wave is one more row. Wave 1 is always Bogling Rush and wave 5
+Grumblestump. Waves 2 to 4 are three of these, drawn anew each run:
+- **Kaboom!** Poppers among everyone else
+- **Goo Rain** with Spitters
+- **Shell Parade** of Shellbacks
+- **Stampede** from all four docks at once
+- **Cold Snap** with ice rinks turning up all over the island
+
+A wave is 4 to 7 packs, 11 s apart or 3 s after the last monster is gone, then a big one from all four docks. Docks turn red
+3 s before a pack lands there, with an arrow at the edge of the screen. There are 8 s between waves, which show what's next
+and a tip. How many play is counted when a wave starts, and each player after the first adds 80% as many monsters.
 
 **Players:** one click joins an open room, even mid-run. The server decides movement, spells, damage and waves; your own
 wizard moves instantly and is corrected smoothly.
@@ -86,7 +116,7 @@ wizard moves instantly and is corrected smoothly.
 everyone. Anyone can start the next run with one click.
 
 **Screen:** health bottom left, queue bottom center with the name and effects of the mix, elements bottom right, wave and
-cauldron at the top, combo helper above the health (top left on touch screens). Everyone's queue also shows over their hat, so friends get a warning.
+cauldron at the top, a count of monsters beaten in a row below it, combo helper above the health (top left on touch screens). Everyone's queue also shows over their hat, so friends get a warning.
 On touch screens health is under the queue, which moves above the buttons when the phone is upright.
 
 **Later, if people ask:** PvP and team lobbies, more elements (void), perks between waves, parkour
@@ -103,7 +133,7 @@ islands, levelling up. Sound isn't in yet either.
   Death `#9B4DFF`, Illusion `#FF8AE2`
 - Player robes `#8E44EC`, `#FFC933`, `#FF5FA2`, `#F4F1E8`
 
-**Shape and scale:** wizards are 1.8 m tall, a third of it hat, with big hands and tiny feet. Boglings are 1 m, Shellbacks
+**Shape and scale:** wizards are 1.8 m tall, a third of it hat, with big hands and tiny feet. Boglings and Poppers are 1 m, Spitters 1.35 m, Shellbacks
 1.6 m, Grumblestump 5 m. The cauldron is 2.5 m wide. The island is 30 m across, with a dock on each side for the
 monsters. Outlines are about 3 px on screen.
 

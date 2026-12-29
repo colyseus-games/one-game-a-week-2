@@ -1,5 +1,6 @@
 import { schema, t, type SchemaType } from "@colyseus/schema";
 import type { MonsterKind } from "../../shared/constants.js";
+import type { ThemeName } from "../../shared/waves.js";
 
 /**
  * One input frame, consumed by `Room.defineInput()`. Flat primitives only, and one input advances exactly one step.
@@ -22,6 +23,8 @@ export const Player = schema({
   shield: t.uint8(),
   /** Seconds until they're back, while `alive` is false. */
   respawn: t.uint8(),
+  /** Seconds of wild magic left. */
+  wild: t.uint8(),
   aim: t.float32(),
   /** The elements they're holding, for everyone to see. */
   mix: t.string(),
@@ -38,6 +41,8 @@ export type Player = SchemaType<typeof Player>;
 export const Monster = schema({
   kind: t.string<MonsterKind>(),
   hp: t.int16(),
+  /** Its health when nothing has hit it yet. */
+  full: t.int16(),
   shield: t.uint8(),
   x: t.float32(), y: t.float32(),
   slowed: t.boolean(),
@@ -49,10 +54,12 @@ export const Monster = schema({
 }, "Monster");
 export type Monster = SchemaType<typeof Monster>;
 
-/** A steam cloud, an ice rink or an illusion of a wizard. */
+/** A steam cloud, an ice rink, an illusion of a wizard, burning ground, a healing garden or a wild star. */
 export const Zone = schema({
-  kind: t.string<"steam" | "ice" | "decoy">(),
+  kind: t.string<"steam" | "ice" | "decoy" | "flames" | "garden" | "star">(),
   x: t.float32(), y: t.float32(),
+  /** Its radius. */
+  r: t.float32(),
   /** Whose illusion it is. */
   robe: t.uint8(),
 }, "Zone");
@@ -73,6 +80,10 @@ export const MyRoomState = schema({
   /** `break` counts down to the next wave. */
   phase: t.string<"break" | "wave" | "won" | "lost">().default("break"),
   wave: t.uint8().default(1),
+  /** What kind of wave it is. */
+  theme: t.string<ThemeName>().default("rush"),
+  /** Where the next pack is about to land: a bit for each dock, starting at +X and going around toward +Y. */
+  docks: t.uint8(),
   countdown: t.uint8(),
   /** Monsters still to beat in this wave, with those that haven't arrived. */
   left: t.uint8(),

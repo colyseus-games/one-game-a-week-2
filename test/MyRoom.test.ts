@@ -5,7 +5,7 @@ import appConfig from "../src/app.config.js";
 import { MyRoomState, type MoveInput } from "../src/rooms/schema/MyRoomState.js";
 import { ticket, useTickets } from "./tickets.js";
 import type { MyRoom } from "../src/rooms/MyRoom.js";
-import { CAULDRON_HP, ISLAND_R, WIZARD_HP, WIZARD_SPEED } from "../src/shared/constants.js";
+import { BONK_DAMAGE, BOSS_HP_EACH, BURSTS, CAULDRON_HP, ISLAND_R, MONSTERS, WIZARD_HP, WIZARD_SPEED } from "../src/shared/constants.js";
 
 describe("testing your Colyseus app", () => {
   useTickets();
@@ -109,7 +109,8 @@ describe("testing your Colyseus app", () => {
 
   it("hits friends and monsters alike, but not the cauldron", async () => {
     const { room, ana, a, b } = await twoWizards();
-    const beast = room.addBeast("shellback", 6, 1);
+    Object.assign(a, { x: 1, y: -3 });
+    const beast = room.addBeast("shellback", 6, -2); // where Bob isn't flung into it
     ana.send("cast", { mix: "ffw", self: false, x: 6, y: 0 });
     await until(room, "the ball bursts on Bob", () => b.hp < WIZARD_HP);
     assert.strictEqual(b.hp, WIZARD_HP - 30);
@@ -225,11 +226,14 @@ describe("testing your Colyseus app", () => {
   it("plays five waves to a win, hands out awards and starts over", async () => {
     const { room, ana, a } = await twoWizards();
     const step = () => (room as any).step({ dt: 1 / 30 });
+    const themes = new Set<string>();
     for (let wave = 1; wave <= 5; wave++) {
       for (let i = 0; i < 30 * 10 && room.state.phase === "break"; i++) { step(); }
       assert.strictEqual(room.state.phase, "wave");
       assert.strictEqual(room.state.wave, wave);
-      const expected = wave === 5 ? 7 : (2 + 2 * wave) * 2;
+      themes.add(room.state.theme);
+      const expected = room.state.left;
+      assert.ok(expected >= 10, "a real crowd");
       let met = 0;
       const seen = new Set<string>();
       for (let i = 0; i < 30 * 200 && room.state.phase === "wave"; i++) {
@@ -240,9 +244,11 @@ describe("testing your Colyseus app", () => {
           Object.assign(beast.body, { x: 30, y: 30, vx: 0, vy: 0, kx: 10 }); // over the edge
         }
       }
-      assert.strictEqual(met, expected, `wave ${wave}`);
+      // the rest leaves with the boss
+      assert.strictEqual(met, wave === 5 ? 1 : expected, `wave ${wave}`);
     }
     assert.strictEqual(room.state.phase, "won");
+    assert.strictEqual(themes.size, 5, "no wave is like another");
     assert.ok([...room.state.awards].some((award) => award.name === a.name && award.title === "Monster remover"));
     assert.strictEqual(new Set([...room.state.awards].map((award) => award.name)).size, 2, "everyone gets something");
     ana.send("again");
@@ -262,6 +268,94 @@ describe("testing your Colyseus app", () => {
       if (i === 300) { room.state.cauldron = 20; }
     }
     assert.strictEqual(room.state.phase, "lost");
+  });
+
+  /** Ana far from everything, without a client's timing: `run` steps the simulation until `done`. */
+  async function lab() {
+    const made = await twoWizards();
+    Object.assign(made.a, { x: -10, y: 0 });
+    Object.assign(made.b, { x: -10, y: 2 });
+    const run = (what: string, done: () => boolean, seconds = 10) => {
+      for (let i = 0; i < seconds * 30 && !done(); i++) { (made.room as any).step({ dt: 1 / 30 }); }
+      assert.ok(done(), what);
+    };
+    const idle = (kind: Parameters<MyRoom["addBeast"]>[0], x: number, y: number) => {
+      const beast = made.room.addBeast(kind, x, y);
+      Object.assign(beast.body, { dizzy: 0, slow: 0 });
+      beast.rests = Infinity;
+      return beast;
+    };
+    return { ...made, run, idle };
+  }
+
+  it("bonks a flung monster into another, and hurts both", async () => {
+    const { room, a, ana, run, idle } = await lab();
+    Object.assign(a, { x: 4, y: 0 });
+    const first = idle("shellback", 6, 0);
+    const second = idle("shellback", 8.4, 0);
+    room.cast(ana.sessionId, "www", false, 12, 0);
+    Object.assign(second.body, { kx: 0, ky: 0 }); // only the first one flies
+    run("both are bonked", () => first.state.hp < 90 && second.state.hp < 90);
+    assert.deepStrictEqual([first.state.hp, second.state.hp], [90 - BONK_DAMAGE, 90 - BONK_DAMAGE]);
+  });
+
+  it("sets off a chain of Poppers, and frost and death chains", async () => {
+    const { room, ana, run, idle } = await lab();
+    const poppers = [7, 9, 11].map((x) => idle("popper", x, 0));
+    for (const { body } of poppers) { body.frozen = 5; }
+    (room as any).hurtBeast(poppers[0], 99, ana.sessionId);
+    run("all of them blow up", () => room.beasts.size === 0, 2);
+    assert.strictEqual(room.wizards.get(ana.sessionId).stats.kills, 3);
+    const frozen = idle("bogling", 8, 0);
+    const near = idle("shellback", 8, 2);
+    frozen.body.slow = 5;
+    (room as any).hurtBeast(frozen, 99, ana.sessionId, true);
+    run("shards and souls hit the Shellback", () => near.state.hp === 90 - BURSTS.shards.monster - BURSTS.souls.monster, 1);
+  });
+
+  it("throws back whoever hits a shield, and lets goo miss those who move", async () => {
+    const { room, a, b, ana, run } = await lab();
+    room.cast(ana.sessionId, "sss", false, 0, 0);
+    const beast = room.addBeast("bogling", -9, 0);
+    run("it bounces off", () => beast.body.kx > 0);
+    assert.strictEqual(a.hp, WIZARD_HP);
+    room.beasts.delete(beast.id);
+    room.state.monsters.delete(beast.id);
+    Object.assign(a, { x: 10, y: 0, shield: 0 });
+    room.addBeast("spitter", 14, 0);
+    run("it spits", () => (room as any).blasts.length > 0);
+    Object.assign(a, { x: 5, y: 9 });
+    run("the goo lands", () => (room as any).blasts.length === 0);
+    assert.deepStrictEqual([a.hp, b.hp], [WIZARD_HP, WIZARD_HP]);
+  });
+
+  it("burns those who stand in flames, and lets a wild star keep the mix", async () => {
+    const { room, a, ana, run, idle } = await lab();
+    Object.assign(a, { x: -6, y: 0 });
+    const beast = idle("shellback", 0, 9);
+    beast.body.frozen = 60;
+    room.cast(ana.sessionId, "fff", false, -1, 9);
+    run("the ball and then the flames hit it", () => beast.state.hp < 90 - 45);
+    (room as any).addZone("star", a.x, a.y, 5, 1.2);
+    run("Ana picks up the star", () => a.wild > 0);
+    a.mix = "w";
+    room.cast(ana.sessionId, "w", false, -14, 0);
+    assert.strictEqual(a.mix, "w");
+    run("it wears off", () => a.wild === 0);
+  });
+
+  it("has a boss who grows with the crowd, jumps at wizards and calls for help", async () => {
+    const { room, a, b, run } = await lab();
+    room.state.phase = "wave";
+    room.state.wave = 5;
+    const boss = room.addBeast("boss", 12, 0);
+    assert.strictEqual(boss.state.hp, MONSTERS.boss.hp + BOSS_HP_EACH);
+    run("he jumps", () => boss.leap !== null, 12);
+    run("and lands on somebody", () => a.hp < WIZARD_HP || b.hp < WIZARD_HP, 3);
+    boss.state.hp = 300;
+    run("help arrives", () => room.beasts.size > 4, 6);
+    (room as any).hurtBeast(boss, 9999, null);
+    run("they all leave with him", () => room.state.phase === "won", 1);
   });
 
   it("ignores casts that make no sense", async () => {

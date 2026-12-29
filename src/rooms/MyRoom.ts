@@ -4,27 +4,38 @@ import { giveAwards, newStats } from "./awards.js";
 import { discordName, playerOf } from "../accounts.js";
 import { moveBody, onLand, shove, stepWizard, type Body } from "../shared/movement.js";
 import {
-  COOLDOWN, ICE_RADIUS, ICE_SECONDS, OOPS_DISTANCE, SHIELD_SECONDS, STEAM_RADIUS, STEAM_SECONDS, fromCaster, isMix, place, solve, touches, type Placed,
+  COOLDOWN, ICE_RADIUS, ICE_SECONDS, OOPS_DISTANCE, SHIELD_SECONDS, SELF_RADIUS, RADIUS, STEAM_RADIUS, STEAM_SECONDS, WILD_COOLDOWN, fromCaster, isMix, place, solve, touches,
+  type Placed,
 } from "../shared/spells.js";
 import {
-  BREAK_SECONDS, CAULDRON_HP, CAULDRON_R, CHASE_RANGE, DECOY_RANGE, DOCK_END, MONSTERS, RESPAWN, SLAM_RADIUS, TICK_RATE, WAVES, WIZARD_HP, WIZARD_R,
-  type MonsterKind,
+  BONK_DAMAGE, BONK_SPEED, BOSS_HP_EACH, BOUNCE, BREAK_SECONDS, BURSTS, CAULDRON_HP, CAULDRON_MEND, CAULDRON_R, DECOY_RANGE, DOCK_END, GOO_SECONDS, ISLAND_R,
+  LEAP_EVERY, LEAP_SECONDS, MONSTERS, OBSTACLES, RESPAWN, SLAM_RADIUS, STAR_RADIUS, STAR_SECONDS, TICK_RATE, WAVES, WILD_SECONDS, WIZARD_HP, WIZARD_R,
+  type BurstKind, type MonsterKind,
 } from "../shared/constants.js";
+import { PACK_GAP, THEMES, VARIETY, helpers, packsOf, type Pack, type ThemeName } from "../shared/waves.js";
 
 /** What a spell did to one body: `[id, change in health, meters pushed, damage its shield took]`. */
 export type Hit = [id: string, health: number, push: number, soaked: number];
 export interface CastEvent extends Placed { by: string; mix: string; hits: Hit[]; }
-export interface ShotEvent { id: number; x: number; y: number; tx: number; ty: number; }
+/** Something other than a spell hit whoever is in a circle, or things bumped into each other. */
+export interface BoomEvent { kind: BurstKind | "bonk" | "bounce"; x: number; y: number; r: number; hits: Hit[]; }
+/** The boss or a lump of goo lands there in `seconds`. */
+export interface ThreatEvent { kind: "goo" | "leap"; by: string; x: number; y: number; r: number; seconds: number; }
+export interface ShotEvent { mix: string; id: number; x: number; y: number; tx: number; ty: number; }
 export interface StrikeEvent { by: string; target: string; damage: number; soaked: number; }
 
 /** Meters per second of the ball. */
 const SHOT_SPEED = 20;
 const FAR = 1e9;
+/** Seconds before a pack lands that its docks turn red. */
+const WARNING = 3;
+/** Seconds from one link of a chain reaction to the next, so it can be seen. */
+const CHAIN = 0.18;
 
 /** What the room knows about a wizard and the players don't need to. */
 interface Wizard {
   player: Player; stats: ReturnType<typeof newStats>; ready: number; back: number; lastInput: number;
-  shieldEnds: number;
+  shieldEnds: number; wildEnds: number;
   /** The zone that's their illusion. A new one replaces it. */
   decoy: string | null;
 }
@@ -36,7 +47,13 @@ interface Beast {
   /** Who touched it last gets the credit. */
   by: string | null;
   wander: number;
+  /** Room time from which it can bump into something again. */
+  bonks: number;
+  /** Boss only: the jump it's in, when the next can start, and how often it called for help. */
+  leap: { x: number; y: number; toX: number; toY: number; starts: number } | null;
+  nextLeap: number; calls: number;
 }
+interface Blast { kind: BurstKind; x: number; y: number; by: string | null; at: number; }
 interface Shot { id: number; by: string; mix: string; x: number; y: number; angle: number; left: number; }
 
 export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
@@ -54,16 +71,21 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   wizards = new Map<string, Wizard>();
   beasts = new Map<string, Beast>();
   private shots: Shot[] = [];
-  private zoneEnds = new Map<string, number>();
+  private zoneInfo = new Map<string, { ends: number; by: string | null; next: number }>();
+  /** Bursts on their way. */
+  private blasts: Blast[] = [];
   private ids = 0;
   private joinCount = 0;
   /** Seconds of simulation. */
   time = 0;
   private waveStarts = 0;
-  private arrivals: MonsterKind[] = [];
-  private packSize = 1;
-  private packGap = 1;
+  private packs: Pack[] = [];
   private nextPack = 0;
+  /** The kind of each wave in this run. */
+  private themes: ThemeName[] = [];
+  /** Monsters to beat until the next wild star. */
+  private starIn = 0;
+  private nextIce = 0;
 
   messages = {
     /** What a wizard is holding, only for show: `cast` carries the mix it uses. */
@@ -90,11 +112,11 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     const player = new Player({
       name: discordName(playerOf(options?.key)) ?? `Guest ${this.joinCount}`,
       robe: [0, 1, 2, 3].find((robe) => !robes.includes(robe)),
-      mix: "", aim: Math.PI / 2, hp: WIZARD_HP, respawn: 0, alive: true,
+      mix: "", aim: Math.PI / 2, hp: WIZARD_HP, respawn: 0, alive: true, wild: 0,
       x: 0, y: 0, vx: 0, vy: 0, kx: 0, ky: 0, slow: 0, frozen: 0, dizzy: 0, ice: false, shield: 0,
     });
     this.putBesideCauldron(player);
-    this.wizards.set(client.sessionId, { player, stats: newStats(), ready: 0, back: 0, lastInput: this.time, shieldEnds: 0, decoy: null });
+    this.wizards.set(client.sessionId, { player, stats: newStats(), ready: 0, back: 0, lastInput: this.time, shieldEnds: 0, wildEnds: 0, decoy: null });
     this.state.players.set(client.sessionId, player);
   }
 
@@ -115,12 +137,18 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     state.zones.clear();
     state.awards.clear();
     this.beasts.clear();
-    this.zoneEnds.clear();
+    this.zoneInfo.clear();
     this.shots = [];
-    this.arrivals = [];
+    this.blasts = [];
+    this.packs = [];
+    const pool = [...VARIETY];
+    const drawn = Array.from({ length: WAVES - 2 }, () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    this.themes = ["rush", ...drawn, "boss"];
+    this.starIn = 8;
     state.cauldron = CAULDRON_HP;
     for (const wizard of this.wizards.values()) {
       wizard.stats = newStats();
+      wizard.wildEnds = 0;
       this.revive(wizard.player);
     }
     this.rest(1);
@@ -129,6 +157,8 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   private rest(nextWave: number) {
     this.state.phase = "break";
     this.state.wave = nextWave;
+    this.state.theme = this.themes[nextWave - 1];
+    this.state.docks = 0;
     this.state.countdown = BREAK_SECONDS;
     this.state.left = 0;
     this.waveStarts = this.time + BREAK_SECONDS;
@@ -158,6 +188,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     this.stepShots(ctx.dt);
     this.stepZones();
     this.stepBeasts(ctx.dt);
+    this.stepBlasts();
     this.stepWave();
   }
 
@@ -178,6 +209,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
         this.checkFall(id, wizard);
       }
       if (this.time >= wizard.shieldEnds) { player.shield = 0; }
+      player.wild = Math.max(0, Math.ceil(wizard.wildEnds - this.time));
       player.ice = player.alive && this.inZone("ice", player.x, player.y);
       if (!player.alive) {
         const left = Math.max(0, Math.ceil(wizard.back - this.time));
@@ -226,16 +258,16 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     // a little early is fine: messages don't arrive evenly
     if (!player.alive || player.frozen > 0 || this.time < wizard.ready - 0.1) { return; }
     if (this.state.phase === "won" || this.state.phase === "lost") { return; }
-    wizard.ready = Math.max(this.time, wizard.ready) + COOLDOWN;
+    wizard.ready = Math.max(this.time, wizard.ready) + (player.wild > 0 ? WILD_COOLDOWN : COOLDOWN);
     wizard.stats.casts++;
-    player.mix = "";
+    if (player.wild === 0) { player.mix = ""; }
     const spell = solve(mix);
     if (spell.oops) { wizard.stats.oops++; }
-    const placed = place(spell.shape, self, player.x, player.y, aimX, aimY, player.aim);
+    const placed = place(spell.shape, self, player.x, player.y, aimX, aimY, player.aim, spell.size);
     if (spell.shape === "ball" && !self) {
       const shot = { id: ++this.ids, by: id, mix, x: player.x, y: player.y, angle: placed.angle, left: Math.hypot(placed.cx - player.x, placed.cy - player.y) };
       this.shots.push(shot);
-      this.broadcast("shot", { id: shot.id, x: shot.x, y: shot.y, tx: placed.cx, ty: placed.cy } satisfies ShotEvent);
+      this.broadcast("shot", { mix, id: shot.id, x: shot.x, y: shot.y, tx: placed.cx, ty: placed.cy } satisfies ShotEvent);
       return;
     }
     this.apply(id, mix, placed);
@@ -252,7 +284,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
         || [...this.wizards].some(([id, { player }]) => id !== shot.by && player.alive && Math.hypot(player.x - shot.x, player.y - shot.y) < WIZARD_R + 0.3);
       if (shot.left > 1e-6 && !blocked) { return true; }
       this.broadcast("burst", shot.id);
-      this.apply(shot.by, shot.mix, { shape: "ball", self: false, x: shot.x, y: shot.y, angle: shot.angle, cx: shot.x, cy: shot.y });
+      this.apply(shot.by, shot.mix, { shape: "ball", size: solve(shot.mix).size, self: false, x: shot.x, y: shot.y, angle: shot.angle, cx: shot.x, cy: shot.y });
       return false;
     });
   }
@@ -322,7 +354,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
 
     for (const beast of [...this.beasts.values()]) {
       const { body, state, kind } = beast;
-      if (!touches(placed, body.x, body.y, MONSTERS[kind].radius)) { continue; }
+      if (!this.beasts.has(beast.id) || !touches(placed, body.x, body.y, MONSTERS[kind].radius)) { continue; }
       const health = change(body);
       const before = state.hp;
       beast.by = by;
@@ -330,11 +362,11 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       const pushed = push(beast.id, body, MONSTERS[kind].push);
       const soaked = this.soak(state, -health);
       hits.push([beast.id, health + soaked, pushed, soaked]);
-      state.hp = Math.min(MONSTERS[kind].hp, Math.max(0, before + health + soaked));
+      state.hp = Math.min(state.full, Math.max(0, before + health + soaked));
       steal(before - state.hp);
       guard(beast, state);
       if (caster) { caster.stats.monstersHealed += Math.max(0, state.hp - before); }
-      if (state.hp <= 0) { this.removeBeast(beast); }
+      if (state.hp <= 0) { this.removeBeast(beast, spell.drain > 0); }
     }
 
     if (caster?.player.alive && stolen > 0) {
@@ -345,29 +377,150 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     }
     if (caster && spell.decoy) {
       this.removeZone(caster.decoy);
-      caster.decoy = this.addZone("decoy", placed.cx, placed.cy, spell.decoy, caster.player.robe);
+      caster.decoy = this.addZone("decoy", placed.cx, placed.cy, spell.decoy, WIZARD_R, by, caster.player.robe);
     }
-    if (spell.steam) { this.addZone("steam", placed.cx, placed.cy, STEAM_SECONDS); }
-    if (spell.ice) { this.addZone("ice", placed.cx, placed.cy, ICE_SECONDS); }
+    if (spell.steam) { this.addZone("steam", placed.cx, placed.cy, STEAM_SECONDS, STEAM_RADIUS); }
+    if (spell.ice) { this.addZone("ice", placed.cx, placed.cy, ICE_SECONDS, ICE_RADIUS); }
+    for (const kind of ["flames", "garden"] as const) {
+      if (!spell[kind]) { continue; }
+      const radius = placed.self ? SELF_RADIUS : RADIUS[kind === "flames" ? "ball" : "ring"] * spell.size;
+      this.addZone(kind, placed.cx, placed.cy, spell[kind], radius, by);
+    }
     this.broadcast("cast", { ...placed, by, mix, hits } satisfies CastEvent);
   }
 
-  private addZone(kind: Zone["kind"], x: number, y: number, seconds: number, robe = 0): string {
+  private addZone(kind: Zone["kind"], x: number, y: number, seconds: number, r: number, by: string | null = null, robe = 0): string {
     const id = `z${++this.ids}`;
-    this.state.zones.set(id, new Zone({ kind, x, y, robe }));
-    this.zoneEnds.set(id, this.time + seconds);
+    this.state.zones.set(id, new Zone({ kind, x, y, r, robe }));
+    this.zoneInfo.set(id, { ends: this.time + seconds, by, next: this.time + 0.5 });
     return id;
   }
 
   private removeZone(id: string) {
-    this.zoneEnds.delete(id);
+    this.zoneInfo.delete(id);
     this.state.zones.delete(id);
   }
 
+  /** An illusion that's hit goes off. */
+  private popDecoy(id: string) {
+    const zone = this.state.zones.get(id);
+    if (!zone) { return; }
+    this.blasts.push({ kind: "bang", x: zone.x, y: zone.y, by: this.zoneInfo.get(id).by, at: this.time + CHAIN });
+    this.removeZone(id);
+  }
+
   private stepZones() {
-    for (const [id, end] of this.zoneEnds) {
-      if (this.time >= end) { this.removeZone(id); }
+    for (const [id, info] of [...this.zoneInfo]) {
+      const { kind, x, y, r } = this.state.zones.get(id);
+      if ((kind === "flames" || kind === "garden") && this.time >= info.next) {
+        info.next += 0.5;
+        this.burst(kind, x, y, info.by, r);
+      }
+      if (kind === "star") {
+        const finder = [...this.wizards.values()].find(({ player }) => player.alive && Math.hypot(player.x - x, player.y - y) < r);
+        if (finder) { finder.wildEnds = this.time + WILD_SECONDS; this.removeZone(id); continue; }
+      }
+      if (this.time >= info.ends) { this.removeZone(id); }
     }
+  }
+
+  // ---- everything else that hurts
+
+  private stepBlasts() {
+    for (const blast of this.blasts.filter(({ at }) => this.time >= at)) {
+      this.blasts.splice(this.blasts.indexOf(blast), 1);
+      this.burst(blast.kind, blast.x, blast.y, blast.by);
+      if (this.state.phase === "lost") { return; }
+    }
+  }
+
+  /** Hits everyone in a circle, like spells do. `by` is the wizard who started it, if anyone did. */
+  private burst(kind: BurstKind, x: number, y: number, by: string | null, r = BURSTS[kind].radius) {
+    const rule = BURSTS[kind];
+    const hits: Hit[] = [];
+    const fling = (body: Body, distance: number) => {
+      const far = Math.hypot(body.x - x, body.y - y);
+      if (distance > 0 && far > 0.05) { shove(body, (body.x - x) / far, (body.y - y) / far, distance); }
+      return distance;
+    };
+    const stats = this.wizards.get(by)?.stats;
+    for (const [id, wizard] of this.wizards) {
+      const { player } = wizard;
+      if (!player.alive || Math.hypot(player.x - x, player.y - y) > r + WIZARD_R) { continue; }
+      const before = player.hp;
+      const soaked = this.hurtWizard(wizard, rule.wizard);
+      const push = fling(player, rule.push);
+      hits.push([id, rule.wizard < 0 ? player.hp - before : soaked - rule.wizard, push, soaked]);
+      if (stats && id !== by) {
+        stats.burned += Math.max(0, before - player.hp);
+        stats.healed += Math.max(0, player.hp - before);
+      }
+    }
+    for (const beast of [...this.beasts.values()]) {
+      const { body } = beast;
+      if (!this.beasts.has(beast.id) || Math.hypot(body.x - x, body.y - y) > r + MONSTERS[beast.kind].radius) { continue; }
+      if (rule.monster === 0 && rule.push === 0) { continue; }
+      const push = fling(body, rule.push * MONSTERS[beast.kind].push);
+      const [health, soaked] = this.hurtBeast(beast, rule.monster, by, kind === "souls");
+      hits.push([beast.id, health, push, soaked]);
+    }
+    if (kind === "goo") {
+      for (const [id, zone] of [...this.state.zones]) {
+        if (zone.kind === "decoy" && Math.hypot(zone.x - x, zone.y - y) <= r + WIZARD_R) { this.popDecoy(id); }
+      }
+    }
+    if (kind !== "flames" && kind !== "garden" || hits.some(([, health, , soaked]) => health !== 0 || soaked > 0)) {
+      this.broadcast("boom", { kind, x, y, r, hits } satisfies BoomEvent);
+    }
+    if (rule.cauldron > 0 && Math.hypot(x, y) <= r + CAULDRON_R) { this.hurtCauldron(null, rule.cauldron); }
+  }
+
+  /** Returns the change in health, and what its shield took. */
+  private hurtBeast(beast: Beast, damage: number, by: string | null, souls = false): [number, number] {
+    const { state } = beast;
+    const before = state.hp;
+    const soaked = this.soak(state, damage);
+    state.hp = Math.min(state.full, Math.max(0, before - damage + soaked));
+    if (by && damage > 0) { beast.by = by; }
+    if (state.hp === 0) { this.removeBeast(beast, souls); }
+    return [state.hp === 0 ? soaked - damage : state.hp - before, soaked];
+  }
+
+  /** A flung monster runs into something, or a flung wizard into a monster: that hurts the monsters. */
+  private bonk(beast: Beast) {
+    const { body } = beast;
+    if (this.time < beast.bonks) { return; }
+    const { radius, push } = MONSTERS[beast.kind];
+    const near = (x: number, y: number, r: number) => Math.hypot(body.x - x, body.y - y) < radius + r + 0.05;
+    const fast = (kx: number, ky: number) => Math.hypot(body.kx - kx, body.ky - ky) > BONK_SPEED;
+    const hits: Hit[] = [];
+    const hit = (other: Beast, by: string | null) => {
+      other.bonks = this.time + 0.5;
+      const [health, soaked] = this.hurtBeast(other, BONK_DAMAGE, by);
+      hits.push([other.id, health, 0, soaked]);
+    };
+    for (const [id, { player }] of this.wizards) {
+      if (!player.alive || Math.hypot(player.kx, player.ky) < BONK_SPEED || !fast(player.kx, player.ky) || !near(player.x, player.y, WIZARD_R)) { continue; }
+      const speed = Math.hypot(player.kx, player.ky);
+      shove(body, player.kx / speed, player.ky / speed, 2 * push);
+      hit(beast, id);
+      break;
+    }
+    if (hits.length === 0 && fast(0, 0)) {
+      const other = [...this.beasts.values()].find((each) => each !== beast && this.time >= each.bonks
+        && near(each.body.x, each.body.y, MONSTERS[each.kind].radius) && fast(each.body.kx, each.body.ky));
+      if (other) {
+        const speed = Math.hypot(body.kx, body.ky);
+        shove(other.body, body.kx / speed, body.ky / speed, 1.5 * MONSTERS[other.kind].push);
+        hit(other, beast.by);
+        hit(beast, beast.by);
+      } else if ([{ x: 0, y: 0, r: CAULDRON_R }, ...OBSTACLES].some(({ x, y, r }) => near(x, y, r) && (body.x - x) * body.kx + (body.y - y) * body.ky < 0)) {
+        body.kx *= -0.4;
+        body.ky *= -0.4;
+        hit(beast, beast.by);
+      }
+    }
+    if (hits.length > 0) { this.broadcast("boom", { kind: "bonk", x: body.x, y: body.y, r: 0, hits } satisfies BoomEvent); }
   }
 
   private inZone(kind: "steam" | "ice", x: number, y: number): boolean {
@@ -382,48 +535,77 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
 
   addBeast(kind: MonsterKind, x: number, y: number): Beast {
     const id = `m${++this.ids}`;
-    const state = new Monster({ kind, hp: MONSTERS[kind].hp, shield: 0, x, y, slowed: false, frozen: false, windup: false, lost: false });
+    const full = MONSTERS[kind].hp + (kind === "boss" ? BOSS_HP_EACH * Math.max(0, this.wizards.size - 1) : 0);
+    const state = new Monster({ kind, hp: full, full, shield: 0, x, y, slowed: false, frozen: false, windup: false, lost: false });
     const beast: Beast = {
       id, state, kind, body: { x, y, vx: 0, vy: 0, kx: 0, ky: 0, slow: 0, frozen: 0, dizzy: 0, ice: false },
       lands: FAR, rests: 0, shieldEnds: 0, by: null, wander: Math.random() * Math.PI * 2,
+      bonks: 0, leap: null, nextLeap: this.time + LEAP_EVERY, calls: 0,
     };
     this.beasts.set(id, beast);
     this.state.monsters.set(id, state);
     return beast;
   }
 
-  private removeBeast(beast: Beast) {
+  /** `souls`: Death beat it. */
+  private removeBeast(beast: Beast, souls = false) {
     if (!this.beasts.delete(beast.id)) { return; }
     this.state.monsters.delete(beast.id);
     this.state.left = Math.max(0, this.state.left - 1);
     const killer = this.wizards.get(beast.by);
     if (killer) { killer.stats.kills++; }
+
+    const { body, by } = beast;
+    if (onLand(body.x, body.y)) { // whatever goes over the edge fizzles out
+      const chain = (kind: BurstKind) => this.blasts.push({ kind, x: body.x, y: body.y, by, at: this.time + CHAIN });
+      if (beast.kind === "popper") { chain("popper"); }
+      if (body.slow > 0 || body.frozen > 0) { chain("shards"); }
+      if (souls) { chain("souls"); }
+    }
+    if (--this.starIn <= 0) {
+      this.starIn = 7 + 3 * this.wizards.size;
+      const inland = Math.min(1, (ISLAND_R - 3) / Math.hypot(body.x, body.y));
+      this.addZone("star", body.x * inland, body.y * inland, STAR_SECONDS, STAR_RADIUS);
+    }
+    if (beast.kind === "boss") { // without him, nobody else wants to stay
+      this.packs = [];
+      for (const other of [...this.beasts.values()]) { this.removeBeast(other); }
+      this.blasts = [];
+      this.state.left = 0;
+    }
   }
 
   /** The nearest illusion, or the nearest wizard if there's none around. */
-  private prey(x: number, y: number, extra: number): { id: string; x: number; y: number } | null {
+  private prey(x: number, y: number, extra: number, sight: number): { id: string; x: number; y: number } | null {
     let best: { id: string; x: number; y: number } | null = null;
-    let range = DECOY_RANGE + extra;
+    let range = Math.max(DECOY_RANGE, sight) + extra;
     const consider = (id: string, at: { x: number; y: number }) => {
       const distance = Math.hypot(at.x - x, at.y - y);
       if (distance <= range) { best = { id, x: at.x, y: at.y }; range = distance; }
     };
     for (const [id, zone] of this.state.zones) { if (zone.kind === "decoy") { consider(id, zone); } }
     if (best) { return best; }
-    range = CHASE_RANGE + extra;
+    range = sight + extra;
     for (const [id, { player }] of this.wizards) { if (player.alive) { consider(id, player); } }
     return best;
   }
 
   private stepBeasts(dt: number) {
     for (const beast of [...this.beasts.values()]) {
+      if (!this.beasts.has(beast.id)) { continue; }
+      this.bonk(beast);
+      if (!this.beasts.has(beast.id)) { continue; }
       const { body, state, kind } = beast;
-      const { speed, radius, reach, windup } = MONSTERS[kind];
+      const { speed, radius, reach, windup, sight } = MONSTERS[kind];
+      if (kind === "boss" && this.stepBoss(beast)) {
+        if (this.state.phase === "lost") { return; }
+        continue;
+      }
       body.ice = this.inZone("ice", body.x, body.y);
       if (this.time >= beast.shieldEnds) { state.shield = 0; }
       const lost = body.dizzy > 0 || this.inZone("steam", body.x, body.y);
 
-      const chased = lost ? null : this.prey(body.x, body.y, kind === "boss" ? radius : 0);
+      const chased = lost ? null : this.prey(body.x, body.y, kind === "boss" ? radius : 0, sight);
       const targetX = chased ? chased.x : 0;
       const targetY = chased ? chased.y : 0;
       const gap = Math.hypot(targetX - body.x, targetY - body.y) - radius - (chased ? WIZARD_R : CAULDRON_R);
@@ -441,8 +623,9 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
         if (this.time >= beast.lands) {
           beast.lands = FAR;
           beast.rests = this.time + MONSTERS[kind].rest;
-          this.strike(beast, chased?.id ?? null, gap);
+          this.strike(beast, chased, gap);
           if (this.state.phase === "lost") { return; }
+          if (!this.beasts.has(beast.id)) { continue; }
         }
       } else if (gap > reach) {
         const distance = Math.hypot(targetX - body.x, targetY - body.y);
@@ -480,18 +663,62 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     }
   }
 
+  /** His calls for help and his jumps. Returns whether he's in the air. */
+  private stepBoss(beast: Beast): boolean {
+    const { body, state } = beast;
+    if (beast.calls < 2 && state.hp < (state.full * (2 - beast.calls)) / 3) {
+      beast.calls++;
+      const pack = helpers(Math.max(1, this.wizards.size));
+      this.packs.unshift(pack);
+      this.state.left += pack.kinds.length;
+      this.state.docks = 0;
+      this.nextPack = this.time + WARNING;
+      beast.nextLeap = Math.min(beast.nextLeap, this.time + 1.5);
+      this.broadcast("roar", beast.id);
+    }
+    if (!beast.leap) {
+      if (this.time < beast.nextLeap || beast.lands < FAR || body.frozen > 0 || body.dizzy > 0) { return false; }
+      const targets = [...this.wizards.values()].filter(({ player }) => player.alive && Math.hypot(player.x - body.x, player.y - body.y) > SLAM_RADIUS);
+      if (targets.length === 0) { return false; }
+      const { player } = targets[Math.floor(Math.random() * targets.length)];
+      const inland = Math.min(1, (ISLAND_R - 2) / Math.hypot(player.x, player.y));
+      beast.leap = { x: body.x, y: body.y, toX: player.x * inland, toY: player.y * inland, starts: this.time };
+      // angrier every time he's called for help
+      beast.nextLeap = this.time + LEAP_EVERY - 2 * beast.calls;
+      this.broadcast("threat", { kind: "leap", by: beast.id, x: beast.leap.toX, y: beast.leap.toY, r: SLAM_RADIUS, seconds: LEAP_SECONDS } satisfies ThreatEvent);
+    }
+    const { x, y, toX, toY, starts } = beast.leap;
+    const t = Math.min(1, (this.time - starts) / LEAP_SECONDS);
+    body.x = state.x = x + (toX - x) * t;
+    body.y = state.y = y + (toY - y) * t;
+    body.kx = body.ky = 0;
+    if (t === 1) {
+      beast.leap = null;
+      beast.rests = this.time + MONSTERS.boss.rest;
+      this.strike(beast, null, 0);
+    }
+    return true;
+  }
+
   /** An attack lands: on whoever is around a boss, or on the one target if it's still close. */
-  private strike(beast: Beast, target: string | null, gap: number) {
+  private strike(beast: Beast, prey: { id: string; x: number; y: number } | null, gap: number) {
+    const target = prey?.id ?? null;
     const { damage, reach } = MONSTERS[beast.kind];
     const { x, y } = beast.body;
-    if (beast.kind === "boss") {
+    if (beast.kind === "popper") {
+      this.removeBeast(beast);
+    } else if (beast.kind === "spitter") {
+      const to = { x: prey?.x ?? 0, y: prey?.y ?? 0 };
+      this.blasts.push({ kind: "goo", ...to, by: null, at: this.time + GOO_SECONDS });
+      this.broadcast("threat", { kind: "goo", by: beast.id, ...to, r: BURSTS.goo.radius, seconds: GOO_SECONDS } satisfies ThreatEvent);
+    } else if (beast.kind === "boss") {
       for (const [id, wizard] of this.wizards) {
         if (!wizard.player.alive || Math.hypot(wizard.player.x - x, wizard.player.y - y) > SLAM_RADIUS + WIZARD_R) { continue; }
         const soaked = this.hurtWizard(wizard, damage);
         this.broadcast("strike", { by: beast.id, target: id, damage: damage - soaked, soaked } satisfies StrikeEvent);
       }
       for (const [id, zone] of [...this.state.zones]) {
-        if (zone.kind === "decoy" && Math.hypot(zone.x - x, zone.y - y) <= SLAM_RADIUS + WIZARD_R) { this.removeZone(id); }
+        if (zone.kind === "decoy" && Math.hypot(zone.x - x, zone.y - y) <= SLAM_RADIUS + WIZARD_R) { this.popDecoy(id); }
       }
       this.broadcast("slam", { x, y });
       if (Math.hypot(x, y) <= SLAM_RADIUS + CAULDRON_R) { this.hurtCauldron(beast.id, damage); }
@@ -500,11 +727,19 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       const wizard = this.wizards.get(target);
       const soaked = wizard ? this.hurtWizard(wizard, damage) : 0;
       this.broadcast("strike", { by: beast.id, target, damage: wizard ? damage - soaked : 0, soaked } satisfies StrikeEvent);
-      if (!wizard) { this.removeZone(target); } // it was an illusion
+      if (!wizard) { this.popDecoy(target); }
+      if (soaked > 0) {
+        const push = BOUNCE * MONSTERS[beast.kind].push;
+        const far = Math.max(0.01, Math.hypot(x - prey.x, y - prey.y));
+        shove(beast.body, (x - prey.x) / far, (y - prey.y) / far, push);
+        beast.by = target;
+        this.broadcast("boom", { kind: "bounce", x, y, r: 0, hits: [[beast.id, 0, push, 0]] } satisfies BoomEvent);
+      }
     }
   }
 
-  private hurtCauldron(by: string, damage: number) {
+  private hurtCauldron(by: string | null, damage: number) {
+    if (this.state.cauldron === 0) { return; }
     this.state.cauldron = Math.max(0, this.state.cauldron - damage);
     this.broadcast("strike", { by, target: "cauldron", damage, soaked: 0 } satisfies StrikeEvent);
     if (this.state.cauldron === 0) { this.finish("lost"); }
@@ -520,42 +755,55 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       return;
     }
     if (state.phase !== "wave") { return; }
-    // with nobody left to fight, the next pack hurries up
-    if (this.beasts.size === 0) { this.nextPack = Math.min(this.nextPack, this.time + 8); }
-    if (this.arrivals.length > 0 && this.time >= this.nextPack) {
-      this.nextPack = this.time + this.packGap;
-      const dock = Math.floor(Math.random() * 4);
-      for (const [i, kind] of this.arrivals.splice(0, this.packSize).entries()) {
-        const angle = ((dock + i) % 4) * (Math.PI / 2);
-        const aside = kind === "boss" ? 0 : (Math.random() - 0.5) * 1.6;
-        this.addBeast(kind, Math.cos(angle) * (DOCK_END - 0.8) - Math.sin(angle) * aside, Math.sin(angle) * (DOCK_END - 0.8) + Math.cos(angle) * aside);
-      }
+    if (THEMES[state.theme].icy && this.time >= this.nextIce) {
+      this.nextIce = this.time + 2.5;
+      const angle = Math.random() * Math.PI * 2;
+      const far = 4 + Math.random() * 8;
+      this.addZone("ice", Math.cos(angle) * far, Math.sin(angle) * far, ICE_SECONDS * 2, ICE_RADIUS);
     }
-    if (this.arrivals.length === 0 && this.beasts.size === 0) {
-      if (state.wave === WAVES) { this.finish("won"); } else { this.rest(state.wave + 1); }
+    if (this.packs.length > 0) {
+      // with nobody left to fight, the next pack hurries up
+      if (this.beasts.size === 0) { this.nextPack = Math.min(this.nextPack, this.time + WARNING); }
+      if (state.docks === 0 && this.time >= this.nextPack - WARNING) { state.docks = this.pickDocks(this.packs[0].docks); }
+      if (this.time >= this.nextPack) { this.land(this.packs.shift()); }
+    } else if (this.beasts.size === 0) {
+      if (state.wave === WAVES) { this.finish("won"); } else {
+        state.cauldron = Math.min(CAULDRON_HP, state.cauldron + CAULDRON_MEND);
+        this.rest(state.wave + 1);
+      }
     }
   }
 
-  startWave() {
-    const { wave } = this.state;
-    const players = Math.max(1, this.wizards.size);
-    if (wave === WAVES) {
-      this.arrivals = ["boss", ...Array<MonsterKind>(3 * players).fill("bogling")];
-    } else {
-      this.arrivals = Array.from({ length: (2 + 2 * wave) * players }, (_, i) => (wave > 1 && i % 4 === 3 ? "shellback" : "bogling"));
+  private pickDocks(count: Pack["docks"]): number {
+    const first = Math.floor(Math.random() * 4);
+    return count === 4 ? 0b1111 : count === 2 ? (first % 2 ? 0b1010 : 0b0101) : 1 << first;
+  }
+
+  private land({ kinds }: Pack) {
+    const docks = [0, 1, 2, 3].filter((dock) => this.state.docks & (1 << dock));
+    for (const [i, kind] of kinds.entries()) {
+      const angle = docks[i % docks.length] * (Math.PI / 2);
+      const aside = kind === "boss" ? 0 : (Math.random() - 0.5) * 1.8;
+      const along = DOCK_END - 0.8 - (kind === "boss" ? 0 : Math.random() * 3);
+      this.addBeast(kind, Math.cos(angle) * along - Math.sin(angle) * aside, Math.sin(angle) * along + Math.cos(angle) * aside);
     }
-    this.packSize = players + 1;
-    // spread over 75 to 105 seconds, for a run of 6 to 8 minutes
-    this.packGap = wave === WAVES ? 14 : (65 + 10 * wave) / Math.ceil(this.arrivals.length / this.packSize);
-    this.nextPack = this.time;
-    this.state.left = this.arrivals.length;
-    this.state.countdown = 0;
-    this.state.phase = "wave";
+    this.state.docks = 0;
+    this.nextPack = this.time + PACK_GAP;
+  }
+
+  startWave() {
+    const { state } = this;
+    this.packs = packsOf(state.theme, state.wave, Math.max(1, this.wizards.size));
+    this.nextPack = this.time + 1;
+    state.left = this.packs.reduce((sum, { kinds }) => sum + kinds.length, 0);
+    state.countdown = 0;
+    state.phase = "wave";
   }
 
   finish(phase: "won" | "lost") {
     this.state.phase = phase;
     this.shots = [];
+    this.blasts = [];
     for (const { title, detail, wizard } of giveAwards([...this.wizards.values()])) {
       this.state.awards.push(new Award({ title, detail, name: wizard.player.name, robe: wizard.player.robe }));
     }

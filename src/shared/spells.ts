@@ -18,6 +18,8 @@ export interface Effects {
   decoy: number;
 }
 
+export interface Leftovers { flames: number; garden: number; }
+
 interface ElementRule {
   name: string;
   /** On a keyboard, around WASD. The number keys work too, in the order of the table. */
@@ -30,6 +32,8 @@ interface ElementRule {
   /** What the spell is and how it's called, when it is. */
   shape: Shape; noun: string;
   each: Partial<Effects>;
+  /** Seconds each copy leaves behind, when it's the main element at least twice. */
+  leaves?: Partial<Leftovers>;
 }
 
 /**
@@ -37,10 +41,10 @@ interface ElementRule {
  * of its own, and a sign in `hud.ts`. Its shape, effects, name, description and colors follow.
  */
 const RULES = {
-  f: { name: "Fire", key: "Q", color: 0xff6b2c, verb: "burns", adjective: "Burning", shape: "ball", noun: "Fireball", each: { damage: 15 } },
+  f: { name: "Fire", key: "Q", color: 0xff6b2c, verb: "burns", adjective: "Burning", shape: "ball", noun: "Fireball", each: { damage: 15 }, leaves: { flames: 1 } },
   w: { name: "Water", key: "E", color: 0x2e9bff, verb: "pushes", adjective: "Soggy", shape: "jet", noun: "Water Jet", each: { push: 3 } },
   i: { name: "Frost", key: "R", color: 0xb8f3ff, verb: "slows", adjective: "Frosty", shape: "cone", noun: "Frost Breath", each: { slow: 1 } },
-  l: { name: "Life", key: "F", color: 0x5dff8f, verb: "heals", adjective: "Kindly", shape: "ring", noun: "Healing Ring", each: { heal: 15 } },
+  l: { name: "Life", key: "F", color: 0x5dff8f, verb: "heals", adjective: "Kindly", shape: "ring", noun: "Healing Ring", each: { heal: 15 }, leaves: { garden: 1 } },
   s: { name: "Shield", key: "X", color: 0xffd23f, verb: "protects", adjective: "Armored", shape: "dome", noun: "Shield Dome", each: { shield: 15 } },
   d: { name: "Death", key: "C", color: 0x9b4dff, verb: "steals health", adjective: "Deadly", shape: "scythe", noun: "Reaper's Swipe", each: { damage: 10, drain: 10 } },
   v: { name: "Illusion", key: "V", color: 0xff8ae2, verb: "confuses", adjective: "Confusing", shape: "mirage", noun: "Mirage", each: { dizzy: 1, decoy: 2 } },
@@ -54,6 +58,8 @@ export const ELEMENT_RULES: Record<Element, ElementRule> = RULES;
 export const MAX_MIX = 3;
 export const AIM_RANGE = 10;
 export const COOLDOWN = 0.6;
+/** With a wild star. */
+export const WILD_COOLDOWN = 0.3;
 export const SELF_RADIUS = 1.5;
 export const OOPS_DISTANCE = 6;
 export const STEAM_SECONDS = 3;
@@ -75,8 +81,12 @@ export const RADIUS = { ball: 2, ring: 3, dome: 3, mirage: 2.5, blast: 3 };
 /** These leave out their caster, and push along the aim. */
 export const fromCaster = (shape: Shape): shape is "jet" | "cone" | "scythe" => shape === "jet" || shape === "cone" || shape === "scythe";
 
-export interface Spell extends Effects {
+/** How much bigger the shape gets with one, two or three copies of the main element. */
+const SIZES = [1, 1.2, 1.4];
+
+export interface Spell extends Effects, Leftovers {
   shape: Shape;
+  size: number;
   /** Seconds. */
   freeze: number;
   steam: boolean; shatter: boolean; ice: boolean; oops: boolean;
@@ -95,7 +105,7 @@ function parts(mix: string) {
 
 /** Every rule about mixing, in one place. */
 export function solve(mix: string): Spell {
-  const { leaders } = parts(mix);
+  const { leaders, most } = parts(mix);
   const sum: Effects = { damage: 0, heal: 0, push: 0, slow: 0, shield: 0, drain: 0, dizzy: 0, decoy: 0 };
   for (const element of mix) {
     for (const [effect, amount] of Object.entries(ELEMENT_RULES[element as Element].each)) { sum[effect as keyof Effects] += amount; }
@@ -106,6 +116,9 @@ export function solve(mix: string): Spell {
   return {
     ...sum,
     shape: leaders.length > 1 ? "blast" : ELEMENT_RULES[leaders[0]].shape,
+    size: SIZES[most - 1],
+    flames: most > 1 ? (ELEMENT_RULES[leaders[0]].leaves?.flames ?? 0) * most : 0,
+    garden: most > 1 ? (ELEMENT_RULES[leaders[0]].leaves?.garden ?? 0) * most : 0,
     slow: frozen ? 0 : sum.slow,
     freeze: frozen ? 2 : 0,
     oops,
@@ -136,6 +149,8 @@ export function describe(mix: string): string {
     spell.shield && `${spell.shield} shield`,
     spell.dizzy && `${spell.dizzy} s confusion`,
     spell.decoy && `${spell.decoy} s decoy`,
+    spell.flames && `${spell.flames} s flames`,
+    spell.garden && `${spell.garden} s garden`,
     spell.steam && "Steam",
     spell.shatter && "Shatter",
     spell.ice && "Ice Rink",
@@ -143,32 +158,32 @@ export function describe(mix: string): string {
 }
 
 /** Where a spell is, once cast: `x, y` is the caster and `cx, cy` the center of what it covers. */
-export interface Placed { shape: Shape; self: boolean; x: number; y: number; angle: number; cx: number; cy: number; }
+export interface Placed { shape: Shape; size: number; self: boolean; x: number; y: number; angle: number; cx: number; cy: number; }
 
-export function place(shape: Shape, self: boolean, x: number, y: number, aimX: number, aimY: number, fallback: number): Placed {
+export function place(shape: Shape, self: boolean, x: number, y: number, aimX: number, aimY: number, fallback: number, size = 1): Placed {
   const dx = aimX - x;
   const dy = aimY - y;
   const distance = Math.hypot(dx, dy);
   const angle = distance > 0.01 ? Math.atan2(dy, dx) : fallback;
   const reach = self || shape === "dome" ? 0
-    : shape === "jet" ? JET_LENGTH / 2
-    : fromCaster(shape) ? FANS[shape].length / 2
+    : shape === "jet" ? (JET_LENGTH * size) / 2
+    : fromCaster(shape) ? (FANS[shape].length * size) / 2
     : Math.min(distance, AIM_RANGE);
-  return { shape, self, x, y, angle, cx: x + Math.cos(angle) * reach, cy: y + Math.sin(angle) * reach };
+  return { shape, size, self, x, y, angle, cx: x + Math.cos(angle) * reach, cy: y + Math.sin(angle) * reach };
 }
 
 /** Whether a spell touches a round body. Those from the caster leave them out, which the room takes care of. */
 export function touches(spell: Placed, x: number, y: number, radius: number): boolean {
   const center = Math.hypot(x - spell.cx, y - spell.cy);
   if (spell.self) { return center <= SELF_RADIUS + radius; }
-  if (!fromCaster(spell.shape)) { return center <= RADIUS[spell.shape] + radius; }
+  if (!fromCaster(spell.shape)) { return center <= RADIUS[spell.shape] * spell.size + radius; }
   const dx = x - spell.x;
   const dy = y - spell.y;
   const along = dx * Math.cos(spell.angle) + dy * Math.sin(spell.angle);
   const across = Math.abs(dy * Math.cos(spell.angle) - dx * Math.sin(spell.angle));
-  if (spell.shape === "jet") { return along >= -radius && along <= JET_LENGTH + radius && across <= JET_HALF + radius; }
+  if (spell.shape === "jet") { return along >= -radius && along <= JET_LENGTH * spell.size + radius && across <= JET_HALF * spell.size + radius; }
   const { length, half } = FANS[spell.shape];
-  if (Math.hypot(dx, dy) > length + radius || along < -radius) { return false; }
+  if (Math.hypot(dx, dy) > length * spell.size + radius || along < -radius) { return false; }
   // distance to the fan's side, so a body counts as soon as its edge is in
   return across * Math.cos(half) - along * Math.sin(half) <= radius;
 }

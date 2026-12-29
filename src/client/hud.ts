@@ -1,7 +1,9 @@
 import { Container, Graphics, Text, type Application, type FederatedPointerEvent, type Point } from "pixi.js";
-import { CAULDRON_HP, MONSTERS, WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
+import { CAULDRON_HP, DOCK_END, WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
 import { COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, describe, nameOf, type Element } from "../shared/spells.js";
+import { THEMES } from "../shared/waves.js";
 import type { MyRoomState } from "../rooms/schema/MyRoomState.js";
+import { HEIGHTS } from "./actors.js";
 import { CARDS, missing, type Cards } from "./advice.js";
 import { device } from "./device.js";
 import { ELEMENT_COLORS, INK, ROBES } from "./models.js";
@@ -97,7 +99,11 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   const banner = label(54);
   const status = label(22, 0xffc933);
   const respawn = label(34);
-  edges.addChild(lines, wave, note, potLabel, health, spellName, spellText, banner, status, respawn);
+  const hint = label(22, 0xffffff);
+  const wild = label(24, 0xffc933);
+  const streak = label(40, 0xffc933);
+  const alarms = Array.from({ length: 4 }, () => label(30, 0xffffff, "!"));
+  edges.addChild(lines, wave, note, potLabel, health, spellName, spellText, banner, status, respawn, hint, wild, streak, ...alarms);
   const keys = ELEMENTS.map((element) => {
     const key = label(15, CREAM, `${ELEMENT_RULES[element].key}  ${ELEMENT_RULES[element].name}`);
     edges.addChild(key);
@@ -120,6 +126,9 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   const names = new Map<string, Text>();
   const floats: Float[] = [];
   let bannerAge = 9;
+  /** Monsters beaten one right after the other. */
+  let chain = 0;
+  let chainAge = 9;
   let shake = 0;
   let shown = "";
   /** Laid out around 0,0, and scaled down to fit. */
@@ -247,6 +256,11 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       banner.style.fill = color;
       bannerAge = 0;
     },
+    /** One more monster is gone. */
+    beaten() {
+      chain = chainAge < 1.5 ? chain + 1 : 1;
+      chainAge = 0;
+    },
     status(text: string) { status.text = text; },
     /** The mix can't take that. */
     refuse() { shake = 1; },
@@ -306,9 +320,9 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         [...holds].forEach((element, i) => sign(bars, element, spot.x + (i - (holds.length - 1) / 2) * 22, spot.y - 36, 0.8));
       }
       for (const [id, monster] of state.monsters) {
-        const full = MONSTERS[monster.kind as MonsterKind].hp;
+        const { full } = monster;
         const at = monster.hp < full || monster.kind === "boss" ? place(id) : null;
-        const spot = at && toScreen(at.x, at.y + { bogling: 1.4, shellback: 2, boss: 5.6 }[monster.kind as MonsterKind], at.z);
+        const spot = at && toScreen(at.x, at.y + HEIGHTS[monster.kind as MonsterKind] + (monster.kind === "boss" ? 0.6 : 0.35), at.z);
         if (spot) { bar(bars, spot.x, spot.y, monster.kind === "boss" ? 150 : 44, monster.kind === "boss" ? 16 : 9, monster.hp / full, monster.shield > 0 ? ELEMENT_COLORS.s : 0xff6b2c); }
       }
 
@@ -316,12 +330,41 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       edges.scale.set(ui);
       lines.clear();
       wave.position.set(w / 2, 26);
-      const waveText = state.wave === WAVES ? "Final wave" : `Wave ${state.wave} of ${WAVES}`;
+      const waveText = `${state.wave === WAVES ? "Final wave" : `Wave ${state.wave} of ${WAVES}`}: ${THEMES[state.theme].title}`;
       wave.text = waveText;
       note.position.set(w / 2, 54);
       note.text = state.phase === "break" ? `starts in ${state.countdown}` : `${state.left} monster${state.left === 1 ? "" : "s"} left`;
       potLabel.position.set(w / 2, 80);
       bar(lines, w / 2, 100, 300, 20, state.cauldron / CAULDRON_HP, state.cauldron > 100 ? 0x5dff8f : 0xff6b2c);
+
+      hint.visible = state.phase === "break";
+      hint.text = `Next: ${THEMES[state.theme].title}\n${THEMES[state.theme].hint}`;
+      // clear of the combo helper on phones: under it upright, beside it sideways
+      const sideways = touch && mixY === h - 63;
+      hint.position.set(w / 2, touch && !sideways ? 292 : 145);
+      hint.scale.set(Math.min(1, (sideways ? w - 440 : w - 24) / (hint.width / hint.scale.x)));
+      chainAge += dt;
+      streak.visible = chain >= 3 && chainAge < 1.5;
+      streak.text = `${chain} in a row!`;
+      streak.position.set(w / 2, 150);
+      streak.scale.set((1 + Math.min(chain, 12) * 0.03) * (1 + Math.max(0, 0.2 - chainAge) * 2));
+      streak.alpha = Math.min(1, (1.5 - chainAge) * 3);
+      // docks that are about to be busy, at the edge of the screen when they're off it
+      alarms.forEach((alarm, dock) => {
+        const angle = (dock * Math.PI) / 2;
+        const spot = (state.docks & (1 << dock)) !== 0 && toScreen(Math.cos(angle) * (DOCK_END - 2), 0.5, Math.sin(angle) * (DOCK_END - 2));
+        alarm.visible = !!spot;
+        if (!spot) { return; }
+        const [dx, dy] = [spot.x / ui - w / 2, spot.y / ui - h / 2];
+        const inside = Math.min(1, (w / 2 - 44) / Math.abs(dx), (h / 2 - (dy < 0 ? 170 : 130)) / Math.abs(dy));
+        const [ax, ay] = [w / 2 + dx * inside, h / 2 + dy * inside];
+        const beat = 1 + Math.sin(performance.now() / 90) * 0.1;
+        const turn = Math.atan2(dy, dx);
+        const tip = (far: number, off: number) => [ax + Math.cos(turn + off) * far * beat, ay + Math.sin(turn + off) * far * beat];
+        if (inside < 1) { lines.poly([...tip(40, 0), ...tip(25, 0.8), ...tip(25, -0.8)]).fill(0xff3b2c).stroke({ color: INK, width: 4, join: "round" }); }
+        lines.circle(ax, ay, 23 * beat).fill(0xff3b2c).stroke({ color: INK, width: 4 });
+        alarm.position.set(ax, ay);
+      });
 
       if (me) {
         const middle = touch ? w / 2 : 130;
@@ -335,6 +378,12 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         respawn.text = me.alive ? "" : `Back in ${me.respawn}`;
       }
 
+      wild.visible = !!me && me.wild > 0;
+      if (wild.visible) {
+        wild.text = `Wild magic ${me.wild}`;
+        wild.position.set(w / 2, mixY - 100);
+        lines.roundRect(w / 2 - 92, mixY - 34, 184, 68, 20).fill({ color: 0xffc933, alpha: 0.5 + Math.sin(performance.now() / 80) * 0.25 }).stroke({ color: INK, width: 3 });
+      }
       shake = Math.max(0, shake - dt * 4);
       const x = w / 2 + Math.sin(shake * 25) * shake * 8;
       for (let i = 0; i < MAX_MIX; i++) {

@@ -25,8 +25,10 @@ export const ICE_PUSH_DECAY = 2.5;
 
 export const WAVES = 5;
 export const BREAK_SECONDS = 8;
+/** Health the cauldron gets back after a wave. */
+export const CAULDRON_MEND = 40;
 
-export type MonsterKind = "bogling" | "shellback" | "boss";
+export type MonsterKind = "bogling" | "shellback" | "popper" | "spitter" | "boss";
 export interface MonsterStats {
   hp: number; speed: number; damage: number; radius: number;
   /** Share of a push that moves it. */
@@ -35,14 +37,51 @@ export interface MonsterStats {
   reach: number;
   /** Seconds it shows an attack before it lands, and seconds between attacks. */
   windup: number; rest: number;
+  /** How far it notices a wizard. */
+  sight: number;
 }
 export const MONSTERS: Record<MonsterKind, MonsterStats> = {
-  bogling: { hp: 30, speed: 3.2, damage: 5, radius: 0.45, push: 1, reach: 0.5, windup: 0.4, rest: 1.4 },
-  shellback: { hp: 90, speed: 1.5, damage: 15, radius: 0.75, push: 0.5, reach: 0.6, windup: 0.7, rest: 2 },
-  boss: { hp: 500, speed: 1.3, damage: 25, radius: 1.6, push: 0.25, reach: 1.4, windup: 1, rest: 1.8 },
+  bogling: { hp: 30, speed: 3.2, damage: 5, radius: 0.45, push: 1, reach: 0.5, windup: 0.4, rest: 1.4, sight: 4 },
+  shellback: { hp: 90, speed: 1.5, damage: 15, radius: 0.75, push: 0.5, reach: 0.6, windup: 0.7, rest: 2, sight: 4 },
+  // hits by blowing up, and by lobbing goo: see BURSTS for the damage
+  popper: { hp: 20, speed: 3.6, damage: 0, radius: 0.45, push: 1, reach: 0.6, windup: 0.9, rest: 1, sight: 5 },
+  spitter: { hp: 40, speed: 2.2, damage: 0, radius: 0.5, push: 1, reach: 6, windup: 0.7, rest: 2.4, sight: 9 },
+  boss: { hp: 700, speed: 1.3, damage: 25, radius: 1.6, push: 0.25, reach: 1.4, windup: 1, rest: 1.8, sight: 4 },
 };
-export const CHASE_RANGE = 4;
+/** More health for the boss with every player after the first. */
+export const BOSS_HP_EACH = 300;
 export const SLAM_RADIUS = 4;
+/** The boss jumps at a wizard this often, and hangs in the air this long. */
+export const LEAP_EVERY = 9;
+export const LEAP_SECONDS = 1.4;
+/** From a Spitter's mouth to the ground. */
+export const GOO_SECONDS = 1.1;
+
+/** Everything that hits a circle without being a spell somebody aimed. Negative damage heals. */
+export type BurstKind = "popper" | "goo" | "shards" | "souls" | "bang" | "flames" | "garden";
+export const BURSTS: Record<BurstKind, { radius: number; wizard: number; monster: number; cauldron: number; push: number }> = {
+  popper: { radius: 2.6, wizard: 20, monster: 40, cauldron: 15, push: 4 },
+  goo: { radius: 1.5, wizard: 10, monster: 0, cauldron: 6, push: 0 },
+  /** A slowed or frozen monster was beaten. */
+  shards: { radius: 2.4, wizard: 5, monster: 20, cauldron: 0, push: 0 },
+  /** A monster was beaten with Death. */
+  souls: { radius: 2.4, wizard: 5, monster: 20, cauldron: 0, push: 0 },
+  /** An illusion was hit. */
+  bang: { radius: 3, wizard: 0, monster: 15, cauldron: 0, push: 5 },
+  // twice a second, for as long as they last
+  flames: { radius: 2, wizard: 5, monster: 5, cauldron: 0, push: 0 },
+  garden: { radius: 3, wizard: -5, monster: -5, cauldron: 0, push: 0 },
+};
+/** Something flung hits something else: damage to both, above this speed in meters per second. */
+export const BONK_DAMAGE = 12;
+export const BONK_SPEED = 5;
+/** How far a shield throws back whoever hits it. */
+export const BOUNCE = 3;
+
+/** A wild star: short cooldown, and the mix stays in the queue. */
+export const WILD_SECONDS = 6;
+export const STAR_SECONDS = 15;
+export const STAR_RADIUS = 1.2;
 /** Monsters see an illusion from further away, and go for it first. */
 export const DECOY_RANGE = 7;
 

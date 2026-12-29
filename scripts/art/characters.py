@@ -121,6 +121,58 @@ def shellback():
     export("shellback")
 
 
+def popper():
+    """0.95 m: a puffball that runs on tiny legs and is about to have a bad day."""
+    reset()
+    cap, spot, stem = ("cap", "E8413C"), ("glow_spot", GOLD), ("stem", CREAM)
+    body = Part("Body", (0, 0, 0.12))
+    body.lathe([(0, 0.1), (0.22, 0.12), (0.29, 0.24), (0.27, 0.42), (0.2, 0.5)], stem)
+    body.lathe([(0, 0.36), (0.36, 0.36), (0.47, 0.44), (0.46, 0.58), (0.34, 0.76), (0.16, 0.86), (0, 0.88)], cap, seg=24)
+    for a, h, r, size in ((0, 0.86, 0.02, 0.11), (40, 0.68, 0.36, 0.1), (130, 0.66, 0.38, 0.11), (215, 0.7, 0.34, 0.09), (300, 0.62, 0.41, 0.11)):
+        body.ball((math.sin(math.radians(a)) * r, math.cos(math.radians(a)) * r, h), size, spot, (1, 1, 0.8), seg=10)
+    body.tube([(0, 0, 0.86), (0.04, 0, 0.98), (0.13, 0, 1.05)], [0.035, 0.03, 0.025], ("wood", DIRT), 8)
+    body.ball((0.16, 0, 1.08), 0.07, ("glow_fuse", FIRE), seg=10)
+    eyes(body, 0.11, -0.25, 0.3, 0.075, pupil=0.5)
+    for side in (-1, 1):
+        body.tube([(side * 0.2, -0.27, 0.41), (side * 0.04, -0.32, 0.35)], [0.025, 0.03], ink, 8)
+    body.tube([(-0.09, -0.28, 0.17), (0, -0.3, 0.19), (0.09, -0.28, 0.17)], [0.02, 0.03, 0.02], ink, 8)
+    body.build()
+    for side, name in ((1, "FootL"), (-1, "FootR")):
+        foot = Part(name, (side * 0.15, 0, 0.14))
+        foot.ball((side * 0.15, -0.07, 0.07), 0.11, ("boot", "5B3A4A"), (1, 1.5, 0.65), seg=12)
+        foot.build()
+    export("popper")
+
+
+def spitter():
+    """1.35 m: a tall toad with a throat full of goo and very good aim."""
+    reset()
+    hide, dark, sac = ("spit_hide", "C46BD6"), ("spit_dark", "7A3A96"), ("glow_sac", "B6F03C")
+    body = Part("Body", (0, 0, 0.15))
+    body.lathe([(0, 0.12), (0.3, 0.14), (0.4, 0.3), (0.36, 0.55), (0.28, 0.8), (0.3, 0.98), (0.24, 1.12), (0, 1.16)], hide, scale=(1, 0.9, 1))
+    body.ball((0, -0.24, 0.5), 0.27, sac, seg=18)
+    # lips like a trumpet
+    body.lathe([(0.1, 0), (0.12, 0.12), (0.19, 0.24), (0.21, 0.28), (0.15, 0.29), (0.1, 0.2)], dark, at=(0, -0.22, 0.88), turn=tilt(x=72), seg=16)
+    body.ball((0, -0.42, 0.945), 0.12, ink, (1, 0.6, 1), seg=12)
+    for side in (-1, 1):
+        body.ball((side * 0.2, -0.05, 1.16), 0.14, hide, seg=14)
+        body.ball((side * 0.2, -0.12, 1.2), 0.115, white, seg=14)
+        body.ball((side * 0.19, -0.21, 1.2), 0.05, ink, seg=8)
+    for x, y, z, r in ((0.22, 0.24, 0.6, 0.08), (-0.2, 0.28, 0.42, 0.09), (0, 0.27, 0.85, 0.08)):
+        body.ball((x, y, z), r, dark, seg=8)
+    body.build()
+    for side, name in ((1, "HandL"), (-1, "HandR")):
+        hand = Part(name, (side * 0.32, -0.03, 0.62))
+        hand.tube([(side * 0.31, -0.03, 0.62), (side * 0.45, -0.1, 0.42)], [0.06, 0.07], hide, 8)
+        hand.ball((side * 0.47, -0.14, 0.36), 0.1, dark, seg=12)
+        hand.build()
+    for side, name in ((1, "FootL"), (-1, "FootR")):
+        foot = Part(name, (side * 0.22, 0, 0.16))
+        foot.ball((side * 0.24, -0.1, 0.07), 0.15, dark, (1, 1.5, 0.45), seg=12)
+        foot.build()
+    export("spitter")
+
+
 def grumblestump():
     """5 m: an old stump that got out of bed on the wrong side."""
     reset()
@@ -203,5 +255,5 @@ def cauldron():
     export("cauldron")
 
 
-for make in (wizard, bogling, shellback, grumblestump, cauldron):
+for make in (wizard, bogling, shellback, popper, spitter, grumblestump, cauldron):
     make()

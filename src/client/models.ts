@@ -9,7 +9,7 @@ const TRIMS = [0xffc933, 0x8e44ec, 0xf4f1e8, 0xff5fa2];
 export const ELEMENT_COLORS: Record<string, number> = Object.fromEntries(ELEMENTS.map((element) => [element, ELEMENT_RULES[element].color]));
 
 const NAMES = [
-  "wizard", "bogling", "shellback", "grumblestump", "cauldron",
+  "wizard", "bogling", "shellback", "popper", "spitter", "grumblestump", "cauldron",
   "treeA", "treeB", "rockA", "rockB", "stump", "mushroom", "bush", "grass", "lily", "log",
 ] as const;
 export type ModelName = (typeof NAMES)[number];
