@@ -1,4 +1,5 @@
 import assert from "assert";
+import { GRANDS, GRAND_KINDS, grandOf } from "../src/shared/grands.js";
 import { ELEMENTS, describe as describeMix, isMix, nameOf, place, solve, touches } from "../src/shared/spells.js";
 
 const mixes = ELEMENTS.flatMap((a, i) => [a, ...ELEMENTS.slice(i).flatMap((b, j) => [a + b, ...ELEMENTS.slice(i + j).map((c) => a + b + c)])]);
@@ -44,6 +45,14 @@ describe("mixing", () => {
     assert.deepStrictEqual(specials("lwf"), ["oops"]);
     assert.deepStrictEqual(specials("fwi"), ["steam", "shatter", "ice"]);
     assert.deepStrictEqual(specials("ffl"), []);
+  });
+
+  it("has a mix of its own for every grand spell, in any order", () => {
+    for (const kind of GRAND_KINDS) {
+      assert.ok(isMix(GRANDS[kind].mix));
+      assert.strictEqual(grandOf([...GRANDS[kind].mix].reverse().join("")), kind);
+    }
+    assert.strictEqual(mixes.filter(grandOf).length, GRAND_KINDS.length);
   });
 
   it("reaches as far as the design says", () => {

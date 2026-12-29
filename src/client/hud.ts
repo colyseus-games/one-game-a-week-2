@@ -1,5 +1,6 @@
 import { Container, Graphics, Text, type Application, type FederatedPointerEvent, type Point } from "pixi.js";
 import { CAULDRON_HP, DOCK_END, WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
+import { GRANDS, GRAND_COOLDOWN, GRAND_KINDS, grandOf } from "../shared/grands.js";
 import { COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, describe, nameOf, type Element } from "../shared/spells.js";
 import { THEMES } from "../shared/waves.js";
 import type { MyRoomState } from "../rooms/schema/MyRoomState.js";
@@ -13,6 +14,8 @@ export const CREAM = 0xf4f1e8;
 
 /** From the middle of the mix to the button that drops it, on touch screens. */
 export const CLEAR_X = 108;
+/** The star on its other side: how grand magic is doing, and the way to its book. */
+const STAR_X = -116;
 
 /** How the HUD is scaled, its size in its own units, and where the middle of the mix goes. */
 export function edgeLayout(width: number, height: number) {
@@ -102,8 +105,10 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   const hint = label(22, 0xffffff);
   const wild = label(24, 0xffc933);
   const streak = label(40, 0xffc933);
+  const starText = label(17);
+  const bookKey = label(13, CREAM, "B");
   const alarms = Array.from({ length: 4 }, () => label(30, 0xffffff, "!"));
-  edges.addChild(lines, wave, note, potLabel, health, spellName, spellText, banner, status, respawn, hint, wild, streak, ...alarms);
+  edges.addChild(lines, wave, note, potLabel, health, spellName, spellText, banner, status, respawn, hint, wild, streak, starText, bookKey, ...alarms);
   const keys = ELEMENTS.map((element) => {
     const key = label(15, CREAM, `${ELEMENT_RULES[element].key}  ${ELEMENT_RULES[element].name}`);
     edges.addChild(key);
@@ -138,10 +143,12 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   /** Builds the panel again, for when the screen turns. */
   let build: (() => void) | null = null;
   let builtFor = "";
+  let bookOpen = false;
   const upright = () => app.screen.width < app.screen.height * 0.8;
   const flat = () => app.screen.width > app.screen.height * 1.85 && app.screen.height < 520;
   const screenKind = () => `${upright()} ${flat()} ${device.touch}`;
   function open(how: () => void) {
+    bookOpen = false;
     build = how;
     builtFor = screenKind();
     how();
@@ -157,7 +164,64 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   const board = (w: number, h: number) =>
     new Graphics().roundRect(-w / 2, -h / 2, w, h, 26).fill({ color: INK, alpha: 0.94 }).stroke({ color: 0xffc933, width: 4 });
 
+  /** Every grand spell with its mix, over a game that goes on. */
+  function toggleBook() {
+    if (bookOpen) {
+      build = null;
+      bookOpen = false;
+      show(null, 0, 0);
+      return;
+    }
+    if (panel) { return; }
+    open(() => {
+      const tall = upright();
+      const columns = tall ? 1 : 2;
+      const cell = tall ? 430 : 440;
+      const h = 100 + Math.ceil(GRAND_KINDS.length / columns) * 72;
+      const box = new Container();
+      const signs = new Graphics();
+      const title = label(38, 0xffc933, "Grand spells");
+      title.y = -h / 2 + 6;
+      const how = label(16, CREAM, `Mix one while your star is gold. It takes ${GRAND_COOLDOWN} seconds to shine again.`);
+      how.y = -h / 2 + 48;
+      how.scale.set(Math.min(1, (cell * columns - 30) / how.width));
+      box.addChild(board(cell * columns + 10, h), signs, title, how);
+      GRAND_KINDS.forEach((kind, i) => {
+        const { mix, name, does } = GRANDS[kind];
+        const left = (cell * columns) / -2 + (i % columns) * cell + 16;
+        const y = -h / 2 + 105 + Math.floor(i / columns) * 72;
+        [...mix].forEach((element, j) => {
+          sign(signs, element, left + 20 + j * 34, y - (device.touch ? 0 : 6), 1.25);
+          if (device.touch) { return; }
+          const key = label(13, CREAM, ELEMENT_RULES[element as Element].key);
+          key.position.set(left + 20 + j * 34, y + 18);
+          box.addChild(key);
+        });
+        const what = label(21, 0xffffff, name);
+        const more = label(15, CREAM, does);
+        for (const [text, dy] of [[what, -10], [more, 14]] as const) {
+          text.anchor.set(0, 0.5);
+          text.position.set(left + 116, y + dy);
+          text.scale.set(Math.min(1, (cell - 140) / text.width));
+          box.addChild(text);
+        }
+      });
+      show(box, cell * columns + 30, h + 60);
+      bookOpen = true;
+    });
+  }
+
   return {
+    toggleBook,
+    /** The book covers the game, so the thumb controls step aside. */
+    reading: () => bookOpen,
+    /** Whether a tap there was for the book: on its star, or anywhere while it's open. */
+    tapBook(x: number, y: number): boolean {
+      const { ui, w, mixY } = edgeLayout(app.screen.width, app.screen.height);
+      if (!bookOpen && Math.hypot(x / ui - w / 2 - STAR_X, y / ui - mixY) > 28) { return false; }
+      toggleBook();
+      return true;
+    },
     showMenu: (message: string, onPlay: () => void) => open(() => {
       const tall = upright();
       const menu = new Container();
@@ -187,7 +251,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         : "Left thumb walks. Tap 1 to 3 elements to mix them,\nthen tap Cast, or drag it to aim. Spells hit everyone.\nSelf casts on yourself: water makes it a dash!")
         : tall
         ? "Mix 1 to 3 elements, then left click to cast.\nSpells hit everyone.\nRight click casts on yourself:\nwater makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix"
-        : "Mix 1 to 3 elements, then left click to cast. Spells hit everyone.\nRight click casts on yourself: water makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix");
+        : "Mix 1 to 3 elements, then left click to cast. Spells hit everyone.\nRight click casts on yourself: water makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix\nB opens the book of grand spells");
       how.y = tall ? 170 : 80;
       const play = button("Play", 0x8e44ec, onPlay);
       play.y = tall ? 320 : 200;
@@ -248,6 +312,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       show(box, cell * columns + (tall ? 20 : 40), h + 80);
     }),
     hidePanel() {
+      bookOpen = false;
       build = null;
       show(null, 0, 0);
     },
@@ -391,6 +456,14 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         lines.roundRect(sx - 25, mixY - 25, 50, 50, 14).fill({ color: INK, alpha: 0.75 }).stroke({ color: cooldown > 0 ? 0x6a5694 : CREAM, width: 3 });
         if (mix[i]) { sign(lines, mix[i], sx, mixY, 1.6); }
       }
+      const resting = me?.grand ?? 0;
+      const starX = w / 2 + STAR_X;
+      const beat = resting === 0 ? 1 + Math.sin(performance.now() / 260) * 0.07 : 0.9;
+      lines.star(starX, mixY, 5, 25 * beat, 12.5 * beat).fill(resting === 0 ? 0xffc933 : 0x4d3d70).stroke({ color: INK, width: 4, join: "round" });
+      starText.position.set(starX, mixY + 1);
+      starText.text = resting === 0 ? "" : `${resting}`;
+      bookKey.visible = !touch;
+      bookKey.position.set(starX, mixY + 34);
       if (cooldown > 0 && !touch) { bar(lines, w / 2, h - 28, 160, 10, 1 - cooldown / COOLDOWN, CREAM); }
       keys.forEach((key, i) => {
         key.visible = !touch;
@@ -420,8 +493,9 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         const top = cardsY + i * (cardH + 5);
         const rest = missing(card, mix);
         const started = mix !== "" && rest !== null;
-        lines.roundRect(cardX, top, cardW, cardH, 12).fill({ color: INK, alpha: 0.75 })
-          .stroke({ color: started ? (rest === "" ? 0x5dff8f : 0xffc933) : 0x6a5694, width: 3 });
+        const grand = resting === 0 ? grandOf(card) : null;
+        lines.roundRect(cardX, top, cardW, cardH, 12).fill({ color: grand ? 0x5a3a10 : INK, alpha: grand ? 0.9 : 0.75 })
+          .stroke({ color: grand && rest !== "" ? 0xffc933 : started ? (rest === "" ? 0x5dff8f : 0xffc933) : 0x6a5694, width: 3 });
         let queued = started ? mix : "";
         [...card].forEach((element, j) => {
           const sx = cardX + 22 + j * 29;
@@ -438,12 +512,13 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         });
         const textX = cardX + 24 + MAX_MIX * 29;
         // on phones a long name takes two lines, and there's no room for what it does
-        const name = nameOf(card);
+        const name = grand ? GRANDS[grand].name : nameOf(card);
+        texts.name.style.fill = grand ? 0xffc933 : 0xffffff;
         const half = touch && name.length > 16 ? name.lastIndexOf(" ", name.length * 0.65) : -1;
         texts.name.text = half > 0 ? `${name.slice(0, half)}\n${name.slice(half + 1)}` : name;
         texts.name.style.fontSize = touch ? 14 : 17;
         texts.name.style.align = "left";
-        texts.does.text = describe(card);
+        texts.does.text = grand ? GRANDS[grand].does : describe(card);
         texts.name.visible = true;
         texts.does.visible = !touch;
         texts.name.position.set(textX, top + (touch ? cardH / 2 : 16));
@@ -452,10 +527,12 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       });
       spellName.position.set(w / 2, mixY - 71);
       spellText.position.set(w / 2, mixY - 46);
-      if (mix !== shown) {
-        shown = mix;
-        spellName.text = mix ? nameOf(mix) : "";
-        spellText.text = mix ? describe(mix) : "";
+      const grand = resting === 0 ? grandOf(mix) : null;
+      if (mix + grand !== shown) {
+        shown = mix + grand;
+        spellName.text = grand ? `${GRANDS[grand].name}!` : mix ? nameOf(mix) : "";
+        spellName.style.fill = grand ? 0xffc933 : 0xffffff;
+        spellText.text = grand ? GRANDS[grand].does : mix ? describe(mix) : "";
       }
       // on a phone held sideways, between the thumb buttons
       const room = touch && mixY === h - 63 ? w - 500 : w - 24;

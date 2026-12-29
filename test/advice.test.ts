@@ -1,5 +1,6 @@
 import assert from "assert";
 import { advise, missing, type Situation } from "../src/client/advice.js";
+import { GRANDS, grandOf } from "../src/shared/grands.js";
 import { ELEMENTS, ELEMENT_RULES, solve } from "../src/shared/spells.js";
 
 const me = { x: 0, y: 4, hp: 100, shield: 0 };
@@ -37,6 +38,16 @@ describe("combo helper", () => {
         for (const mix of cards) { assert.ok(mix.length > held.length && missing(mix, held) !== null); }
       }
     }
+  });
+
+  it("shows one grand spell while there's one to cast, and those the queue can become", () => {
+    const grands = (cards: (string | null)[]) => cards.filter((mix) => mix && grandOf(mix));
+    const start = advise("", [null, null, null], crowd, "cloud");
+    assert.deepStrictEqual(grands(start), [GRANDS.cloud.mix]);
+    assert.strictEqual(new Set(start).size, 3);
+    assert.deepStrictEqual(advise("i", start, crowd, "hail").filter((mix) => mix === GRANDS.cloud.mix).length, 1);
+    assert.ok(grands(advise("dd", [null, null, null], crowd, "hail")).includes(GRANDS.abyss.mix));
+    assert.deepStrictEqual(grands(advise("ss", [null, null, null], crowd, "hail")), []);
   });
 
   it("gives every element a key of its own, away from the walking keys", () => {

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <base href="/" />
+    <title>Spells</title>
+    <style>body { margin: 0; background: #1e1430; } #game { position: fixed; width: 480px; height: 340px; visibility: hidden; } canvas { display: block; }</style>
+  </head>
+  <body>
+    <div id="game"></div>
+    <script type="module">
+      import { createScene } from "/src/client/scene.ts";
+      import { createEffects } from "/src/client/effects.ts";
+      import { loadModels, makeModel } from "/src/client/models.ts";
+      import { GRANDS } from "/src/shared/grands.ts";
+      import { place, solve } from "/src/shared/spells.ts";
+
+      // "ffw@0.2" is a mix and how many seconds into it, "hail@1.5" a grand spell, "popper@0.2" a burst
+      const shots = new URLSearchParams(location.search).get("shots").split(",").map((shot) => shot.split("@"));
+      await loadModels();
+      const scene = await createScene();
+      const { app, view } = scene;
+      app.ticker.stop();
+      app.renderer.resize(480, 340);
+      const caster = makeModel("wizard", view.root, 0);
+      caster.position.set(-4, 0, 6);
+      caster.rotation.y = Math.PI / 2;
+      for (const [x, z] of [[2, 6], [3, 7.2]]) { makeModel("bogling", view.root).position.set(x, 0, z); }
+      const across = 4;
+      const sheet = Object.assign(document.createElement("canvas"), { width: across * 480, height: Math.ceil(shots.length / across) * 340 });
+      const g = sheet.getContext("2d");
+      const from = { x: -4, z: 6, angle: 0 };
+      for (const [i, [what, seconds]] of shots.entries()) {
+        const effects = createEffects(view.root);
+        const at = GRANDS[what] ? { x: what === "beam" ? -4 : 1, z: 6 } : null;
+        if (at) {
+          effects.grand({ kind: what, by: "me", x: at.x, y: at.z, caught: [] }, from);
+          if (what !== "dawn") { effects.addZone("z", what, at.x, at.z, GRANDS[what].radius, "me"); }
+        } else if (["flames", "garden", "ice", "steam", "star"].includes(what)) {
+          effects.addZone("z", what, 1, 6, { flames: 2, ice: 2, star: 1.2 }[what] ?? 3);
+        } else if (what.length > 3) {
+          effects.boom({ kind: what, x: 1, y: 6, r: 2.6, hits: [] });
+        } else {
+          const { shape, size } = solve(what.replace("-", ""));
+          const placed = place(shape, what.endsWith("-"), -4, 6, 1, 6, 0, size);
+          if (seconds.startsWith("s")) { effects.shoot({ mix: what, id: 1, x: -4, y: 6, tx: 5, ty: 6 }); } else { effects.cast({ ...placed, by: "me", mix: what.replace("-", ""), hits: [] }); }
+        }
+        const until = Number(seconds.replace("s", ""));
+        let next = 0.2;
+        for (let time = 0; time < until; time += 1 / 60) {
+          effects.update(1 / 60, () => from);
+          if (what === "cloud" && time > next) { next += 0.45; effects.zap({ points: [[1, 6], [2, 6], [3, 7.2]], hits: [] }); }
+          if (what === "hail" && time > next) { next += 0.24; effects.threat({ kind: "meteor", by: "", x: 1 + Math.cos(time * 40) * 3, y: 6 + Math.sin(time * 40) * 3, r: 1.9, seconds: 0.8 }, from); }
+        }
+        scene.update(1, 0.5, 5);
+        scene.update(1, 0.5, 5);
+        view.camera.fov = 26;
+        app.render();
+        g.drawImage(app.canvas, (i % across) * 480, Math.floor(i / across) * 340, 480, 340);
+        g.font = "20px sans-serif";
+        g.fillStyle = "#fff";
+        g.fillText(what + " " + seconds, (i % across) * 480 + 8, Math.floor(i / across) * 340 + 24);
+        effects.removeZone("z");
+        for (let j = 0; j < 200; j++) { effects.update(0.05, () => from); }
+      }
+      document.body.append(sheet);
+      document.documentElement.dataset.ready = "true";
+    </script>
+  </body>
+</html>

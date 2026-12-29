@@ -5,6 +5,7 @@ import appConfig from "../src/app.config.js";
 import { MyRoomState, type MoveInput } from "../src/rooms/schema/MyRoomState.js";
 import { ticket, useTickets } from "./tickets.js";
 import type { MyRoom } from "../src/rooms/MyRoom.js";
+import { GRANDS, GRAND_COOLDOWN, GRAND_KINDS } from "../src/shared/grands.js";
 import { BONK_DAMAGE, BOSS_HP_EACH, BURSTS, CAULDRON_HP, ISLAND_R, MONSTERS, WIZARD_HP, WIZARD_SPEED } from "../src/shared/constants.js";
 
 describe("testing your Colyseus app", () => {
@@ -356,6 +357,64 @@ describe("testing your Colyseus app", () => {
     run("help arrives", () => room.beasts.size > 4, 6);
     (room as any).hurtBeast(boss, 9999, null);
     run("they all leave with him", () => room.state.phase === "won", 1);
+  });
+
+  it("casts a grand spell while the star shines, and the ordinary mix until it does again or on yourself", async () => {
+    const { room, a, ana, run } = await lab();
+    const kinds = () => [...room.state.zones.values()].map(({ kind }) => kind);
+    room.cast(ana.sessionId, "wfi", true, 0, 0);
+    assert.deepStrictEqual(kinds(), ["steam", "ice"]);
+    run("the cooldown ends", () => kinds().length === 0);
+    room.cast(ana.sessionId, "wfi", false, 0, 0);
+    assert.deepStrictEqual(kinds(), ["cloud"]);
+    run("the star is dark", () => a.grand > GRAND_COOLDOWN - 2);
+    run("the cooldown ends", () => (room as any).time >= room.wizards.get(ana.sessionId).ready);
+    room.cast(ana.sessionId, "wfi", false, 0, 0);
+    assert.deepStrictEqual(kinds(), ["cloud", "steam", "ice"]);
+    run("it shines again", () => a.grand === 0, GRAND_COOLDOWN + 1);
+    assert.strictEqual(room.wizards.get(ana.sessionId).stats.grands, 1);
+  });
+
+  it("hurts monsters with every grand spell but the healing one, and cleans up", async () => {
+    for (const kind of GRAND_KINDS.filter((each) => each !== "dawn")) {
+      const { room, a, ana, run, idle } = await lab();
+      Object.assign(a, { x: -4, y: 9, aim: 0 });
+      // meteors land at random, so they get a crowd
+      const beasts = [[1, 9], [2, 10], [2, 8], [3, 9]].map(([x, y]) => idle("shellback", x, y));
+      room.cast(ana.sessionId, GRANDS[kind].mix, false, 2, 9);
+      assert.strictEqual(room.state.zones.size, 1);
+      run(`${kind} ends`, () => room.state.zones.size === 0 && room.blasts.length === 0, 8);
+      assert.ok(beasts.some(({ state }) => state.hp < 90), `${kind} hit nobody`);
+      await colyseus.cleanup();
+    }
+  });
+
+  it("lifts everyone and drops them, and pulls them into the abyss", async () => {
+    const { room, b, ana, run, idle } = await lab();
+    const beast = idle("shellback", -6, 8);
+    Object.assign(b, { x: -6, y: 6.5 });
+    room.cast(ana.sessionId, "llv", false, -6, 7);
+    assert.ok(beast.body.dizzy > 2 && b.dizzy > 2);
+    run("they come down", () => b.hp === WIZARD_HP - BURSTS.drop.wizard && beast.state.hp === 90 - BURSTS.drop.monster, 3);
+    Object.assign(b, { x: 10, y: -10 });
+    const wizard = room.wizards.get(ana.sessionId);
+    wizard.grandReady = wizard.ready = 0;
+    const far = idle("bogling", -6, 11);
+    Object.assign(far.body, { frozen: 60 });
+    Object.assign(far.state, { hp: 1000, full: 1000 });
+    room.cast(ana.sessionId, "ddv", false, -6, 7);
+    run("it's sucked in", () => Math.hypot(far.body.x + 6, far.body.y - 7) < 1, 3);
+  });
+
+  it("brings back the knocked out, and heals", async () => {
+    const { room, a, b, ana, bob, run } = await lab();
+    a.hp = 30;
+    room.hurtWizard(room.wizards.get(bob.sessionId), 200);
+    assert.ok(!b.alive);
+    room.cast(ana.sessionId, "lfl", false, -8, 0);
+    assert.ok(b.alive && a.hp === 80 && b.hp === WIZARD_HP);
+    assert.ok(Math.hypot(b.x + 8, b.y) < 1.5, "right there");
+    run("with wild magic", () => b.wild > 0);
   });
 
   it("ignores casts that make no sense", async () => {

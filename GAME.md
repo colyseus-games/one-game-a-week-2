@@ -8,8 +8,8 @@ minutes. Survive wave 5 and everyone wins; if the cauldron breaks, everyone lose
 **Core rule:** every spell affects everyone it touches: monsters, friends and you. Only the cauldron is immune to spells,
 so Life doesn't mend it either. Jets, cones and scythes start at the caster and leave them out.
 
-**Mixing:** queue 1 to 3 elements, repeats allowed, in any order. That makes 119 mixes. **No spell is made by
-hand:** shape, effects, name, description and colors all come from one table, `RULES` in `src/shared/spells.ts`. A new
+**Mixing:** queue 1 to 3 elements, repeats allowed, in any order. That makes 119 mixes. **Ordinary spells aren't made by
+hand** (the eight grand spells below are): shape, effects, name, description and colors all come from one table, `RULES` in `src/shared/spells.ts`. A new
 element is one more row there, plus a sign in `src/client/hud.ts`. Code is only needed for an effect or shape nothing has yet.
 
 | Element | Each copy adds |
@@ -53,6 +53,24 @@ damage or healing twice a second to everyone inside.
 **Wild stars:** the first drops after 8 beaten monsters, then one every 7 plus 3 per player. Whoever walks over it gets 6 s
 of wild magic: half the cooldown, and the mix stays in the queue, so every click casts it again.
 
+**Grand spells** are made by hand, one for each of eight mixes. Every wizard has a star beside the queue: while it's gold,
+casting one of these mixes gives the grand spell instead of what the rules make of it. Then the star needs 12 s to shine
+again, and until then, or cast on yourself, the mix is its ordinary spell. They hit wizards too, with less damage.
+
+| Mix | Grand spell | What it does |
+|---|---|---|
+| Fire, Fire, Shield | Hot Hail | Meteors for 3 s, half of them aimed at monsters: 32 damage each, with a red circle 0.8 s ahead |
+| Water, Water, Illusion | Loopy Twister | Hunts monsters for 5 s, pulls everyone around it and flings those it reaches 6 m |
+| Water, Frost, Frost | Brain Freeze | Blizzard for 4 s that slows and nibbles, then freezes everyone still inside for 2 s |
+| Fire, Water, Frost | Grumpy Cloud | Follows monsters for 5 s. Lightning every 0.45 s, 18 damage, and it jumps to 3 more |
+| Death, Death, Illusion | Pocket Abyss | Pulls everyone in for 2.6 s, then implodes for 45. Whoever it beats lets out souls |
+| Fire, Life, Life | Rise and Shine | 50 healing in 5 m. The knocked out come back right there, with 30 shield and 3 s of wild magic |
+| Fire, Life, Shield | Sunny Side Beam | 14 m ray for 2.4 s that follows the aim, 11 damage four times a second |
+| Life, Life, Illusion | Gravity's Day Off | Everyone in 4.2 m floats helplessly for 2.4 s, then drops for 35 |
+
+Mixes and words are in `src/shared/grands.ts`, damage in `BURSTS`, what they do in `src/rooms/grands.ts` and how they look
+in `src/client/grands.ts`. B or a tap on the star opens the book that lists them.
+
 Names are built the same way: size, the other elements, then the main one, such as "Big Soggy Fireball".
 
 Jets, cones and scythes push along the aim, everything else pushes outward from its center. Aim range is 10 m. Casting empties the queue and
@@ -65,11 +83,12 @@ launches you toward the cursor, so water doubles as a dash. Frozen wizards can't
 - Water + Frost, **Ice Rink:** a slippery patch, 4 m across, for 5 s. Pushes go further on it
 - Fire + Water + Life, **Oops:** everyone in the blast flies 6 m in a random direction, instead of the usual push and Steam
 
-A mix with several of these pairs gets all of them: Fire + Water + Frost is Steam, Shatter and an Ice Rink.
+A mix with several of these pairs gets all of them: Fire + Water + Frost is Steam, Shatter and an Ice Rink, while its grand
+spell isn't ready.
 
 **Controls:** WASD (or arrows) moves, also while casting. The mouse aims. Q Fire, E Water, R Frost, F Life, X Shield, C Death
 and V Illusion are all in reach of the walking hand; 1 to 7 add the same elements in that order. Left click casts, right
-click self-casts, Space clears the queue. The ground shows what a left click would cover. A click during the
+click self-casts, Space clears the queue, B opens the book of grand spells. The ground shows what a left click would cover. A click during the
 cooldown casts as soon as it's over.
 
 **On phones and tablets:** the left thumb walks with a stick that appears where it lands. On the right are the seven
@@ -81,7 +100,7 @@ whichever was used last, touch or mouse (`src/client/device.ts`).
 **Combo helper:** three cards with a mix each: its keys, name and effects. With an empty queue they're the three most useful
 spells right now, each a different shape, and change every 2 s at most. Once an element is queued, a card the queue can
 still become stays where it is with the pressed elements lit, and the others turn into other branches. A finished card
-turns green. Cards never move. What's useful is worked out from the spell rules, not listed per spell
+turns green. While the star is gold, one card is a grand spell, with a gold name. Cards never move. What's useful is worked out from the spell rules, not listed per spell
 (`src/client/advice.ts`), so new elements join in by themselves.
 
 **Health:** wizards have 100, the cauldron 300. The cauldron gets 40 back after every wave. At zero health or off the edge, a wizard respawns beside the cauldron
@@ -144,7 +163,10 @@ camera, tilted 55° down, following their wizard and showing about 20 m across
 **Assets:** a mix.
 - **Blender:** wizard, monsters and cauldron, all original: `scripts/art/characters.py`
 - **CC0 packs:** trees, rocks and props from Kenney's Nature Kit, recoloured to the palette: `scripts/art/props.py`
-- **Code:** island, outlines, spell effects, and squash-and-stretch on every hit
+- **Spell shader:** `src/client/shaders.ts` draws every spell in three flat tones with an ink edge. Each element has a pattern
+  (flames, ripples, crystals, bubbles, hexagons, wisps, spirals), and the others in the mix run through it as streaks.
+  `node scripts/spells/shoot.mjs ffw@0.2 hail@1.5` draws spells into `.smoke/spells.png`, to judge them without playing
+- **Code:** island, outlines, loose bits of spells, and squash-and-stretch on every hit
 - **Letters:** Lilita One, white or a palette color with an outline
 
 **How models fit in:** a material is a name and a flat color, which `src/client/models.ts` turns into toon shading. `robe`

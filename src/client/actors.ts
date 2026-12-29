@@ -4,13 +4,14 @@ import { onLand } from "../shared/movement.js";
 import type { Effects } from "./effects.js";
 import { ELEMENT_COLORS, makeModel, part, type ModelName } from "./models.js";
 import { SWAMP_Y } from "./scene.js";
+import { lookOf, spellMaterial } from "./shaders.js";
 
 const MODELS: Record<MonsterKind, ModelName> = { bogling: "bogling", shellback: "shellback", popper: "popper", spitter: "spitter", boss: "grumblestump" };
 export const HEIGHTS: Record<MonsterKind, number> = { bogling: 1.05, shellback: 1.6, popper: 0.95, spitter: 1.35, boss: 5 };
 
 const block = new IcosahedronGeometry({ radius: 1, detail: 0 });
 const ice = new FlatMaterial({ baseColor: 0xb8f3ff, alphaMode: "blend", alpha: 0.6, passes: { outline: true } });
-const bubble = new FlatMaterial({ baseColor: ELEMENT_COLORS.s, alphaMode: "blend", alpha: 0.38 });
+const bubble = spellMaterial("shell", lookOf("s"), { fade: 0.8 });
 const warning = new FlatMaterial({ baseColor: 0xff3b2c, alphaMode: "blend", alpha: 0.35 });
 const spot = new IcosahedronGeometry({ radius: 1, detail: 3 });
 

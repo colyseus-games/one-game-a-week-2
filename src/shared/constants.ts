@@ -58,7 +58,8 @@ export const LEAP_SECONDS = 1.4;
 export const GOO_SECONDS = 1.1;
 
 /** Everything that hits a circle without being a spell somebody aimed. Negative damage heals. */
-export type BurstKind = "popper" | "goo" | "shards" | "souls" | "bang" | "flames" | "garden";
+export type BurstKind = "popper" | "goo" | "shards" | "souls" | "bang" | "flames" | "garden"
+  | "meteor" | "whirl" | "frostbite" | "deepfreeze" | "gnaw" | "crush" | "drop" | "dawn";
 export const BURSTS: Record<BurstKind, { radius: number; wizard: number; monster: number; cauldron: number; push: number }> = {
   popper: { radius: 2.6, wizard: 20, monster: 40, cauldron: 15, push: 4 },
   goo: { radius: 1.5, wizard: 10, monster: 0, cauldron: 6, push: 0 },
@@ -71,7 +72,18 @@ export const BURSTS: Record<BurstKind, { radius: number; wizard: number; monster
   // twice a second, for as long as they last
   flames: { radius: 2, wizard: 5, monster: 5, cauldron: 0, push: 0 },
   garden: { radius: 3, wizard: -5, monster: -5, cauldron: 0, push: 0 },
+  // parts of the grand spells, see src/rooms/grands.ts
+  meteor: { radius: 1.9, wizard: 12, monster: 32, cauldron: 0, push: 2 },
+  whirl: { radius: 1.3, wizard: 5, monster: 12, cauldron: 0, push: 6 },
+  frostbite: { radius: 4.5, wizard: 2, monster: 6, cauldron: 0, push: 0 },
+  deepfreeze: { radius: 4.5, wizard: 5, monster: 12, cauldron: 0, push: 0 },
+  gnaw: { radius: 2.2, wizard: 3, monster: 6, cauldron: 0, push: 0 },
+  crush: { radius: 2.8, wizard: 20, monster: 45, cauldron: 0, push: 5 },
+  drop: { radius: 4.2, wizard: 10, monster: 35, cauldron: 0, push: 0 },
+  dawn: { radius: 5, wizard: -50, monster: -50, cauldron: 0, push: 0 },
 };
+/** These go on for a while, and are only worth telling when they do something. */
+export const TICKING: BurstKind[] = ["flames", "garden", "frostbite", "gnaw", "whirl"];
 /** Something flung hits something else: damage to both, above this speed in meters per second. */
 export const BONK_DAMAGE = 12;
 export const BONK_SPEED = 5;

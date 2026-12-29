@@ -1,9 +1,11 @@
 import { ColyseusSDK, Callbacks } from "@colyseus/sdk";
 import { Predict } from "@colyseus/sdk/predict";
 import type { default as server } from "../app.config.js";
+import type { GrandEvent, ZapEvent } from "../rooms/grands.js";
 import type { BoomEvent, CastEvent, Hit, ShotEvent, StrikeEvent, ThreatEvent } from "../rooms/MyRoom.js";
 import type { MoveInput } from "../rooms/schema/MyRoomState.js";
 import { WIZARD_HP, type MonsterKind } from "../shared/constants.js";
+import { GRANDS, grandOf, placeGrand } from "../shared/grands.js";
 import { stepWizard } from "../shared/movement.js";
 import { AIM_RANGE, COOLDOWN, WILD_COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, RADIUS, place, solve } from "../shared/spells.js";
 import { THEMES } from "../shared/waves.js";
@@ -100,6 +102,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   const predict = Predict.get(room);
   predict.attachAll("players", { mode: "lerp", fields: ["x", "y"], smoothMs: 65, snap: 4 });
   predict.attachAll("players", { mode: "lerp", fields: ["aim"], angle: true });
+  predict.attachAll("zones", { mode: "lerp", fields: ["x", "y"], smoothMs: 65 });
   predict.attachAll("monsters", { mode: "lerp", fields: ["x", "y"], smoothMs: 65 });
   const input = room.input<MoveInput>({ mode: "reliable" });
 
@@ -129,11 +132,25 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     showHits(event.hits);
     if (event.kind === "bonk") { hud.float("Bonk!", 0xffc933, event.x, 1.8, event.y, 26); }
     if (event.kind === "bounce") { hud.float("Boing!", ELEMENT_COLORS.s, event.x, 1.8, event.y, 26); }
-    if (event.kind === "popper" && Math.hypot(event.x - me.x, event.y - me.z) < 10) { scene.shake(0.45); }
+    if ((event.kind === "popper" || event.kind === "meteor") && Math.hypot(event.x - me.x, event.y - me.z) < 10) { scene.shake(0.45); }
   });
+  room.onMessage("grand", (event: GrandEvent) => {
+    const caster = wizards.get(event.by);
+    effects.grand(event, caster ? { x: caster.x, z: caster.z } : null);
+    caster?.jab();
+    if (caster) { hud.float(`${GRANDS[event.kind].name}!`, 0xffc933, caster.x, 2.6, caster.z, 38); }
+    if (event.kind === "float") { for (const id of event.caught) { whereIs(id)?.leap(GRANDS.float.seconds, 3.2); } }
+    if (event.by === room.sessionId) { scene.shake(0.5); }
+  });
+  room.onMessage("zap", (event: ZapEvent) => {
+    effects.zap(event);
+    showHits(event.hits);
+  });
+  room.onMessage("ray", (hits: Hit[]) => showHits(hits));
   room.onMessage("threat", (event: ThreatEvent) => {
     const actor = whereIs(event.by);
     effects.threat(event, { x: actor?.x ?? event.x, z: actor?.z ?? event.y });
+    if (event.kind === "meteor") { return; }
     if (event.kind === "leap") { actor?.leap(event.seconds, 7); } else { actor?.squash(8); }
   });
   room.onMessage("roar", () => {
@@ -195,7 +212,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     falling.add(actor);
   });
   callbacks.onAdd("zones", (zone, id) => {
-    effects.addZone(id, zone.kind, zone.x, zone.y, zone.r);
+    effects.addZone(id, zone.kind, zone.x, zone.y, zone.r, zone.by);
     if (zone.kind === "decoy") { decoys.set(id, createWizard(scene.view.root, zone.robe)); }
   });
   callbacks.onRemove("zones", (_zone, id) => {
@@ -234,6 +251,8 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     mix = value;
     room.send("mix", mix);
   };
+  /** The grand spell the mix would be right now. */
+  const grandNow = (value: string) => (self.grand === 0 ? grandOf(value) : null);
   /** `offset` is where to from the wizard, for touch. Without it, the spell goes to `aim`. */
   const cast = (onSelf: boolean, offset: Offset | null = null) => {
     if (!mix) { hud.refuse(); return; }
@@ -264,6 +283,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       cast(false, offset);
     },
     castOnSelf: () => cast(true, ahead(5)),
+    book: hud.tapBook,
   });
   /** What a tap on the cast button goes for: a hurt friend if the mix only helps, or the nearest monster. */
   const aimForMe = () => {
@@ -294,6 +314,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       e.preventDefault();
       clearMix();
     }
+    if (e.code === "KeyB") { hud.toggleBook(); }
   });
   const canvas = scene.app.canvas;
   addEventListener("contextmenu", (e) => e.preventDefault());
@@ -306,7 +327,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     if (e.pointerType === "touch") { return; }
     mouseX = e.clientX;
     mouseY = e.clientY;
-    if (!canAct() || (e.button !== 0 && e.button !== 2)) { return; }
+    if (!canAct() || (e.button !== 0 && e.button !== 2) || hud.tapBook(mouseX, mouseY)) { return; }
     aimAtMouse();
     cast(e.button === 2);
   });
@@ -314,7 +335,9 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
 
   const adviser = createAdviser();
   const situation = () => ({
+    grand: self.grand === 0,
     me: { x: me.x, y: me.z, hp: self.hp, shield: self.shield },
+    down: [...state.players.values()].filter((player) => !player.alive).length,
     friends: [...state.players].filter(([id, player]) => id !== room.sessionId && player.alive).map(([, player]) => player),
     monsters: [...state.monsters.values()].map(({ kind, x, y, hp, shield, slowed, frozen }) => ({ kind: kind as MonsterKind, x, y, hp, shield, slowed: slowed || frozen })),
   });
@@ -383,6 +406,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       if (player.alive && player.dizzy > 0 && Math.random() < dt * 3) { hud.float("?", ELEMENT_COLORS.v, px, 1.8, py, 30); }
     }
     for (const [id, zone] of state.zones) {
+      effects.moveZone(id, predict.value(zone, "x"), predict.value(zone, "y"));
       decoys.get(id)?.updateWizard(dt, zone.x, zone.y, Math.PI / 2, true, false, false, false, effects);
     }
     for (const [id, monster] of state.monsters) {
@@ -399,14 +423,20 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       }
     }
 
-    effects.preview(mix, mix && canAct() ? place(solve(mix).shape, false, x, y, aim.x, aim.z, facing, solve(mix).size) : null);
+    const grand = grandNow(mix);
+    const target = grand ? placeGrand(grand, x, y, aim.x, aim.z, facing) : place(solve(mix || "f").shape, false, x, y, aim.x, aim.z, facing, solve(mix || "f").size);
+    effects.preview(mix && canAct() ? target : null, grand);
     effects.docks(state.docks);
-    effects.update(dt);
+    effects.update(dt, (id) => {
+      const player = state.players.get(id);
+      if (!player) { return null; }
+      return { x: predict.value(player, "x"), z: predict.value(player, "y"), angle: id === room.sessionId ? facing : predict.value(player, "aim") };
+    });
     // look a little ahead, toward the mouse
     const lead = self.alive ? 0.12 : 0;
     scene.update(dt, x + (aim.x - x) * lead, y + (aim.z - y) * lead, 8);
     hud.update(dt, state, room.sessionId, mix, cooldown, adviser(passed, mix, situation), placeOf);
-    touch.update(!leaving && (phase === "break" || phase === "wave"), canAct(), mix, cooldown);
+    touch.update(!leaving && !hud.reading() && (phase === "break" || phase === "wave"), canAct(), mix, cooldown);
   });
   markConnected();
 }

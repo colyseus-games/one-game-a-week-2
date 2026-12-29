@@ -1,9 +1,11 @@
 import { DECOY_RANGE, ISLAND_R, MONSTERS, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
+import { GRANDS, GRAND_KINDS, type GrandKind } from "../shared/grands.js";
 import { AIM_RANGE, ELEMENTS, MAX_MIX, fromCaster, place, solve, touches, type Spell } from "../shared/spells.js";
 
 interface Wizard { x: number; y: number; hp: number; shield: number; }
 interface Foe { kind: MonsterKind; x: number; y: number; hp: number; shield: number; slowed: boolean; }
-export interface Situation { me: Wizard; friends: Wizard[]; monsters: Foe[]; }
+/** `down` is how many wizards are knocked out, and `grand` whether our grand magic is ready. */
+export interface Situation { me: Wizard; friends: Wizard[]; monsters: Foe[]; down?: number; grand?: boolean; }
 
 /** The mix each card shows, or null for a card with nothing to say. */
 export type Cards = (string | null)[];
@@ -79,16 +81,23 @@ function worth(spell: Spell, to: { x: number; y: number }, { me, friends }: Situ
 /**
  * The cards for what's in the queue. A card never moves: it keeps its place, and its mix for as long as the queue can
  * still become it. The others turn into the best mixes that can, or with an empty queue, the best there are.
+ * One card is for the grand spell in `grand`, or any other the queue can become.
  */
-export function advise(held: string, before: Cards, now: Situation): Cards {
+export function advise(held: string, before: Cards, now: Situation, grand: GrandKind | null = null): Cards {
   const cards = held ? before.map((mix) => (mix && missing(mix, held) !== null ? mix : null)) : [...NONE];
+  if (grand && held.length < MAX_MIX) {
+    const mixes = [grand, ...GRAND_KINDS].map((kind) => GRANDS[kind].mix).filter((mix) => missing(mix, held) !== null);
+    const free = cards.lastIndexOf(null);
+    if (mixes.length > 0 && free >= 0 && !mixes.some((mix) => cards.includes(mix))) { cards[free] = mixes[0]; }
+  }
   if (held.length === MAX_MIX) { return cards.some(Boolean) ? cards : [held, ...cards.slice(1)]; }
 
   const { foes, weight } = expected(now);
   const aims = [now.me, ...now.friends.filter((friend) => Math.hypot(friend.x - now.me.x, friend.y - now.me.y) < AIM_RANGE), ...foes.slice(0, 6)];
   // three of a kind is no choice: different shapes and elements to start with, then different elements to add
   const kinds = (mix: string) => [[...new Set(missing(mix, held))].join(""), ...(held ? [] : [solve(mix).shape])];
-  const taken = new Set(cards.filter((mix) => mix !== null).flatMap(kinds));
+  const grands = GRAND_KINDS.map((kind) => GRANDS[kind].mix);
+  const taken = new Set(cards.filter((mix) => mix !== null && !(grand && grands.includes(mix))).flatMap(kinds));
   const ranked = MIXES.filter(({ mix }) => mix.length > held.length && missing(mix, held) !== null).map(({ mix, spell }) => {
     let good = Math.max(...aims.map((to) => worth(spell, to, now, foes, weight)));
     if (good > 0) { good *= 0.95 ** (mix.length + new Set(mix).size) * (before.includes(mix) ? 1.3 : 1); }
@@ -97,11 +106,11 @@ export function advise(held: string, before: Cards, now: Situation): Cards {
   const fresh: string[] = [];
   for (const { mix } of ranked) {
     if (fresh.length + cards.filter(Boolean).length === CARDS) { break; }
-    if (kinds(mix).some((kind) => taken.has(kind))) { continue; }
+    if (cards.includes(mix) || kinds(mix).some((kind) => taken.has(kind))) { continue; }
     for (const kind of kinds(mix)) { taken.add(kind); }
     fresh.push(mix);
   }
-  if (!held) { before.forEach((mix, i) => { if (mix && fresh.includes(mix)) { cards[i] = mix; } }); }
+  if (!held) { before.forEach((mix, i) => { if (mix && fresh.includes(mix) && cards[i] === null) { cards[i] = mix; } }); }
   const left = fresh.filter((mix) => !cards.includes(mix));
   return cards.map((mix) => mix ?? left.shift() ?? null);
 }
@@ -111,14 +120,23 @@ export function createAdviser() {
   let cards = NONE;
   let last = "";
   let wait = 0;
+  let turns = 0;
+  /** The grand spell to show: the one that brings people back when it's needed, or the next every few seconds. */
+  const feature = ({ grand, down, me }: Situation): GrandKind | null => {
+    if (!grand) { return null; }
+    const others = GRAND_KINDS.filter((kind) => kind !== "dawn");
+    return down > 0 || me.hp <= 40 ? "dawn" : others[Math.floor(turns / 4) % others.length];
+  };
+  const refresh = (held: string, now: Situation) => { cards = advise(held, cards, now, feature(now)); };
   return (dt: number, held: string, look: () => Situation): Cards => {
     wait -= dt;
     if (held !== last) {
       last = held;
-      if (held) { cards = advise(held, cards, look()); } else { wait = 0.4; } // until the spell has landed
+      if (held) { refresh(held, look()); } else { wait = 0.4; } // until the spell has landed
     } else if (!held && wait <= 0) {
       wait = 2;
-      cards = advise("", cards, look());
+      turns++;
+      refresh("", look());
     }
     return cards;
   };

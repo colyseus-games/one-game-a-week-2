@@ -1,5 +1,6 @@
 import { schema, t, type SchemaType } from "@colyseus/schema";
 import type { MonsterKind } from "../../shared/constants.js";
+import type { GrandKind } from "../../shared/grands.js";
 import type { ThemeName } from "../../shared/waves.js";
 
 /**
@@ -25,6 +26,8 @@ export const Player = schema({
   respawn: t.uint8(),
   /** Seconds of wild magic left. */
   wild: t.uint8(),
+  /** Seconds until their next grand spell. */
+  grand: t.uint8(),
   aim: t.float32(),
   /** The elements they're holding, for everyone to see. */
   mix: t.string(),
@@ -54,14 +57,16 @@ export const Monster = schema({
 }, "Monster");
 export type Monster = SchemaType<typeof Monster>;
 
-/** A steam cloud, an ice rink, an illusion of a wizard, burning ground, a healing garden or a wild star. */
+/** A steam cloud, an ice rink, an illusion of a wizard, burning ground, a healing garden, a wild star or a grand spell. */
 export const Zone = schema({
-  kind: t.string<"steam" | "ice" | "decoy" | "flames" | "garden" | "star">(),
+  kind: t.string<"steam" | "ice" | "decoy" | "flames" | "garden" | "star" | GrandKind>(),
   x: t.float32(), y: t.float32(),
   /** Its radius. */
   r: t.float32(),
   /** Whose illusion it is. */
   robe: t.uint8(),
+  /** Session id of the caster, for grand spells. */
+  by: t.string(),
 }, "Zone");
 export type Zone = SchemaType<typeof Zone>;
 

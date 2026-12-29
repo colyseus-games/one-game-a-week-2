@@ -19,6 +19,8 @@ interface Actions {
   /** Where to, from the wizard, or null to let the game aim. */
   cast(offset: Offset | null): void;
   castOnSelf(): void;
+  /** Whether that opened or closed the book of grand spells. */
+  book(x: number, y: number): boolean;
 }
 
 /** One finger that went down on the walking stick or the cast button, in the HUD's units. */
@@ -61,7 +63,7 @@ export function createTouch(app: Application, actions: Actions) {
   };
 
   app.canvas.addEventListener("pointerdown", (e) => {
-    if (e.pointerType !== "touch" || !playing) { return; }
+    if (e.pointerType !== "touch" || actions.book(e.clientX, e.clientY) || !playing) { return; }
     const spots = layout();
     const x = e.clientX / spots.ui;
     const y = e.clientY / spots.ui;
