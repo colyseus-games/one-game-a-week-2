@@ -3,7 +3,8 @@ import { OutlinePass } from "@pixi/3d/extras";
 import { Application, Point } from "pixi.js";
 import { DOCK_END, DOCK_HALF, ISLAND_R } from "../shared/constants.js";
 import { device } from "./device.js";
-import { glow, INK, makeModel, part, toon, type ModelName } from "./models.js";
+import { createCauldron } from "./cauldron.js";
+import { glow, INK, makeModel, toon, type ModelName } from "./models.js";
 
 /** The island floats this far above the swamp. */
 export const SWAMP_Y = -2.6;
@@ -66,7 +67,14 @@ function random(seed: number) {
   };
 }
 
+/** Parts of the island that never quite stand still. */
+export interface Loose { node: Container3D; x: number; z: number; turn: number; }
+
 function buildIsland(root: Container3D) {
+  /** Grass and bushes, which give way to whoever walks through. */
+  const plants: Loose[] = [];
+  /** What drifts on the swamp. */
+  const floaters: Loose[] = [];
   const add = (geometry: Geometry3D, material: any, x: number, y: number, z: number, castShadow = false) =>
     new Mesh3D({ geometry, material, position: { x, y, z }, castShadow, parent: root });
   const wobble = (angle: number) => 1 + 0.012 * Math.sin(angle * 9) + 0.01 * Math.sin(angle * 5 + 1);
@@ -127,7 +135,8 @@ function buildIsland(root: Container3D) {
   for (let i = 0; i < 80; i++) {
     const angle = roll() * Math.PI * 2;
     const r = ISLAND_R + roll() * 20;
-    blob(i % 3 ? murk : shine, Math.cos(angle) * r, SWAMP_Y + 0.01 + (i % 3 ? 0 : 0.02), Math.sin(angle) * r, 1 + roll() * 2.6, 0.25 + roll() * 0.7);
+    const [x, z] = [Math.cos(angle) * r, Math.sin(angle) * r];
+    floaters.push({ node: blob(i % 3 ? murk : shine, x, SWAMP_Y + 0.05 + (i % 3 ? 0 : 0.02), z, 1 + roll() * 2.6, 0.25 + roll() * 0.7), x, z, turn: 0 });
   }
 
   const prop = (name: ModelName, x: number, y: number, z: number, turn: number, scale = 1) => {
@@ -135,6 +144,7 @@ function buildIsland(root: Container3D) {
     model.position.set(x, y, z);
     model.rotation.y = turn;
     model.scale.set(scale, scale, scale);
+    return { node: model, x, z, turn };
   };
   // small things nobody bumps into, off the paths
   for (let i = 0; i < 80; i++) {
@@ -142,12 +152,12 @@ function buildIsland(root: Container3D) {
     const r = i % 4 === 0 ? ISLAND_R - 1.4 + roll() : 5 + Math.sqrt(roll()) * (ISLAND_R - 6);
     const [x, z] = [Math.cos(angle) * r, Math.sin(angle) * r];
     if (Math.min(Math.abs(x), Math.abs(z)) < 2.2) { continue; }
-    prop(i % 4 === 0 ? "bush" : "grass", x, 0, z, roll() * 6, 0.8 + roll() * 0.5);
+    plants.push(prop(i % 4 === 0 ? "bush" : "grass", x, 0, z, roll() * 6, 0.8 + roll() * 0.5));
   }
   for (let i = 0; i < 28; i++) {
     const angle = roll() * Math.PI * 2;
     const r = ISLAND_R + 3 + roll() * 11;
-    prop(i % 5 === 0 ? "log" : "lily", Math.cos(angle) * r, SWAMP_Y, Math.sin(angle) * r, roll() * 6, 1 + roll() * 1.2);
+    floaters.push(prop(i % 5 === 0 ? "log" : "lily", Math.cos(angle) * r, SWAMP_Y, Math.sin(angle) * r, roll() * 6, 1 + roll() * 1.2));
   }
   // islets far enough out that they never cover the game
   const mound = lathe([[0, 0.9], [1.6, 0.75], [2.4, 0.3], [2.7, -0.4]], 28, (a) => 1 + 0.05 * Math.sin(a * 4));
@@ -157,6 +167,7 @@ function buildIsland(root: Container3D) {
     prop(i % 2 ? "treeB" : "treeA", x + 0.2, SWAMP_Y + 0.8, z, i, 1.1);
     prop("mushroom", x + 1.4, SWAMP_Y + 0.6, z + 1, i * 2, 0.7);
   });
+  return { plants, floaters };
 }
 
 export async function createScene() {
@@ -187,11 +198,8 @@ export function furnish(view: View3D) {
   });
   sun.lookAt({ x: 0, y: 0, z: 0 });
   view.root.addChild(sun, new AmbientLight({ color: 0xb9a8ff, intensity: 0.95 }));
-  buildIsland(view.root);
-
-  const cauldron = makeModel("cauldron", view.root);
-  const brew = part(cauldron, "Brew");
-  const fire = part(cauldron, "Fire");
+  const loose = buildIsland(view.root);
+  const cauldron = createCauldron(view.root);
 
   const { camera } = view;
   camera.near = 4;
@@ -199,15 +207,14 @@ export function furnish(view: View3D) {
   const focus = new Vector3(0, 0, 0);
   const ground = new Plane(new Vector3(0, 1, 0), 0);
   let shake = 0;
-  let cauldronHit = 0;
   let shaded = { x: 0, z: 0 };
   let time = 0;
 
   return {
     view,
+    ...loose,
     cauldron,
     shake(amount: number) { shake = Math.max(shake, amount); },
-    hitCauldron() { cauldronHit = 1; },
     /** Moves the camera toward a place on the ground. */
     update(dt: number, x: number, z: number, speed = 10) {
       time += dt;
@@ -228,13 +235,6 @@ export function furnish(view: View3D) {
       const middle = focus.z + sz + (aspect < 0.8 ? 3.5 : 0);
       camera.position.set(focus.x + sx, Math.sin(TILT) * DISTANCE, middle + Math.cos(TILT) * DISTANCE);
       camera.lookAt({ x: focus.x + sx, y: 0, z: middle });
-
-      cauldronHit = Math.max(0, cauldronHit - dt * 3);
-      const wobble = Math.sin(cauldronHit * 18) * cauldronHit * 0.12;
-      cauldron.scale.set(1 + wobble, 1 - wobble, 1 + wobble);
-      brew.rotation.y = time * 0.6;
-      brew.position.y = 1.6 + Math.sin(time * 3) * 0.03;
-      fire.scale.set(1, 1 + Math.sin(time * 13) * 0.15 + Math.sin(time * 7) * 0.1, 1);
     },
     /** The place on the ground under a point on the screen. */
     pick(x: number, y: number): { x: number; z: number } | null {

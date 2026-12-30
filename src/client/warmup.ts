@@ -15,6 +15,7 @@ export function warmUp({ app, view }: GameScene) {
   const effects = createEffects(root);
   // flat and double-sided pieces, and a lump of the spell shader. The bits that fly are plain
   for (const self of [true, false]) { effects.cast({ ...place("blast", self, 0, 4, 0, 4, 0), by: "", mix: "f", hits: [] }); }
+  effects.ripple(0, 4, 1);
   effects.docks(15);
   effects.threat({ kind: "goo", by: "", x: 0, y: 4, r: SELF_RADIUS, seconds: 1 }, { x: 0, z: 4 }); // casts a shadow
   const wizard = createWizard(root, 0);

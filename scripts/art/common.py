@@ -39,10 +39,12 @@ def material(name, color):
 
 
 class Part:
-    """One node of the model. `pivot` is the point the game moves, turns and squashes it around."""
+    """One node of the model. `pivot` is the point the game moves, turns and squashes it around.
 
-    def __init__(self, name, pivot=(0, 0, 0)):
-        self.name, self.pivot, self.bm, self.materials = name, Vector(pivot), bmesh.new(), []
+    It moves along with its `parent`, which has to be built first. Points and pivots are always in the model's own space."""
+
+    def __init__(self, name, pivot=(0, 0, 0), parent=None):
+        self.name, self.pivot, self.parent, self.bm, self.materials = name, Vector(pivot), parent, bmesh.new(), []
 
     def _slot(self, mat):
         if mat not in self.materials:
@@ -116,9 +118,12 @@ class Part:
         for mat in self.materials:
             mesh.materials.append(material(*mat))
         node = bpy.data.objects.new(self.name, mesh)
-        node.location = self.pivot
+        node.location = self.pivot - (self.parent.pivot if self.parent else Vector())
         bpy.context.collection.objects.link(node)
-        return node
+        if self.parent:
+            node.parent = self.parent.node
+        self.node = node
+        return self
 
 
 def tilt(x=0, y=0, z=0):

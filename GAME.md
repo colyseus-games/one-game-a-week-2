@@ -220,6 +220,19 @@ camera, tilted 55° down, following their wizard and showing about 20 m across
 - **Code:** island, outlines, loose bits of spells, and squash-and-stretch on every hit
 - **Letters:** Lilita One, white or a palette color with an outline
 
+**Everything is alive:** nothing in this world stands still or slides around like a chess piece. New things should join in.
+- **Creatures** move by themselves in `src/client/animate.ts`, made up from how fast they go: no clips. Each model has a row in
+  `STYLES` (Boglings hop, Shellbacks crawl, Grumblestump stomps), and hats, beards, tails and sprouts swing along behind
+  (`DANGLES`). They blink, look at whoever is near, get bored, cheer after a wave and climb out of the swamp onto the docks.
+  `node scripts/actors/shoot.mjs wizard.walk boss.hit bogling.climb` draws them frame by frame, to judge without playing
+- **Plants** sway in the wind (`WIND` in `src/client/models.ts`, in the shader), and give way to whoever walks through
+- **Trees, rocks and stumps** only pretend to be asleep: they open their eyes for anyone within 4.5 m and follow them.
+  Mushrooms breathe, huts smoke, barrels get nervous
+- **The cauldron** (`src/client/cauldron.ts`) bubbles, watches the nearest monster, and shakes when they're close
+- **Wildlife** (`src/client/wildlife.ts`): flowers, glowcaps, reeds, butterflies, froglets that flee, jumping fish, motes and leaves.
+  Only for show, and different for every player: `scripts/art/wildlife.py`
+
 **How models fit in:** a material is a name and a flat color, which `src/client/models.ts` turns into toon shading. `robe`
-and `trim` get the player's colors, and names starting with `glow` ignore light. Nodes named Body, Hat, HandL, HandR,
-FootL and FootR are animated from code in `src/client/actors.ts`; normals are smooth, or outlines get gaps.
+and `trim` get the player's colors, and names starting with `glow` ignore light. Nodes with a name in
+`NODES` in `src/client/animate.ts` (Body, Head, Eyes, Maw, HandL, FootR and so on) are animated from code, and Body carries
+everything but the feet; normals are smooth, or outlines get gaps.

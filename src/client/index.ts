@@ -16,13 +16,14 @@ import { createAccount } from "./account.js";
 import { createAdviser } from "./advice.js";
 import { createFriend, createMonster, createWizard, type FriendActor, type MonsterActor, type WizardActor } from "./actors.js";
 import { device } from "./device.js";
-import { createEffects } from "./effects.js";
+import { createEffects, type Effects } from "./effects.js";
 import { endpoint, markConnected } from "./endpoint.js";
 import { createHud, loadFont } from "./hud.js";
 import { createLoading } from "./loading.js";
 import { ELEMENT_COLORS, loadModels } from "./models.js";
 import { createScene, type GameScene } from "./scene.js";
 import { createScenery, landed, solids, type Scenery } from "./scenery.js";
+import { createWildlife, type Walker, type Wildlife } from "./wildlife.js";
 import { createTouch, type Offset } from "./touch.js";
 import { createSounds, type SoundName } from "./sounds.js";
 import { warmUp } from "./warmup.js";
@@ -63,6 +64,8 @@ async function main() {
   warmUp(scene);
   const scenery = createScenery(scene.view.root);
   SCENERY.forEach(([kind, x, y, turn], i) => scenery.add(`menu ${i}`, kind, x, y, PROPS[kind].r, turn, PROPS[kind].hp, true));
+  const effects = createEffects(scene.view.root);
+  const wildlife = createWildlife(scene.view.root, scene);
   const hud = createHud(scene.app, scene.toScreen);
   let started = false;
 
@@ -70,6 +73,10 @@ async function main() {
   const idle = () => {
     const dt = Math.min(0.1, scene.app.ticker.deltaMS / 1000);
     scene.update(dt, 0, 0);
+    scene.cauldron.update(dt, effects);
+    scenery.update(dt, effects);
+    wildlife.update(dt, effects, [], 0, 0);
+    effects.update(dt, () => null);
     sounds.listen(0, 5);
     sounds.update(dt);
     hud.update(dt, null, "", "", 0, [], () => null);
@@ -96,7 +103,7 @@ async function main() {
     accountButton.hidden = true;
     hud.showMessage("Putting on hats…");
     try {
-      await play(scene, scenery, hud, idle);
+      await play(scene, scenery, effects, wildlife, hud, idle);
     } catch (e) {
       console.error(e);
       started = false;
@@ -110,10 +117,9 @@ async function main() {
   document.documentElement.dataset.menu = "true"; // for the smoke test
 }
 
-async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof createHud>, idle: () => void) {
+async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildlife: Wildlife, hud: ReturnType<typeof createHud>, idle: () => void) {
   const room = await client.joinOrCreate("my_room", { key: account.key });
   const { state } = room;
-  const effects = createEffects(scene.view.root);
   const wizards = new Map<string, WizardActor>();
   const monsters = new Map<string, MonsterActor>();
   /** Illusions of wizards. */
@@ -241,7 +247,7 @@ async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof c
     whereIs(by)?.jab();
     whereIs(by)?.squash(-4);
     if (target === "cauldron") {
-      scene.hitCauldron();
+      scene.cauldron.hit();
       sounds.play("pot", { x: 0, z: 0 }, { gain: 1.3 }); // a warning, from wherever they are
       hud.float(`${damage}`, 0xff6b2c, 0, 2.4, 0, 26);
       return;
@@ -334,6 +340,8 @@ async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof c
   let countdown = 0;
   let docks = 0;
   let resting = 0;
+  /** Seconds left of being happy about a wave. */
+  let cheering = 0;
   let reading = false;
   let wild = false;
   let leaving = false;
@@ -532,6 +540,7 @@ async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof c
           hud.banner(THEMES[state.theme].title, state.theme === "boss" ? 0xff6b2c : 0xffffff);
           sounds.play("wave");
         } else if (before === "wave") {
+          cheering = 2.2;
           hud.banner("Wave cleared!", 0x5dff8f);
           sounds.play("cleared");
         }
@@ -575,6 +584,20 @@ async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof c
     if (waiting && cooldown === 0 && self.frozen === 0) { cast(waiting.self, waiting.offset); }
 
     wizards.get(room.sessionId)?.channel(effects.preparing());
+    /** Everybody on their feet, for whatever keeps an eye on them. */
+    const walkers: Walker[] = [];
+    const nearest = (to: { x: number; z: number }, among: Iterable<{ x: number; z: number }>) => {
+      let best: { x: number; z: number } | null = null;
+      let near = Infinity;
+      for (const each of among) {
+        const far = Math.hypot(each.x - to.x, each.z - to.z);
+        if (each !== to && far < near) { near = far; best = each; }
+      }
+      return best;
+    };
+    const up = [...wizards].filter(([id]) => !down.has(id)).map(([, actor]) => actor);
+    const mood = phase === "won" ? "cheer" : phase === "lost" ? "glum" : "";
+    cheering = Math.max(0, cheering - dt);
     for (const [id, player] of state.players) {
       const mine = id === room.sessionId;
       const px = predict.value(player, "x");
@@ -584,6 +607,11 @@ async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof c
         if (player.alive) { sounds.play("respawn", { x: px, z: py }); } else { fell(px, py, "knocked"); }
       }
       wizards.get(id)?.updateWizard(dt, px, py, mine ? facing : predict.value(player, "aim"), player.alive, player.frozen > 0, player.slow > 0, player.shield > 0, effects);
+      const actor = wizards.get(id);
+      actor?.feel(player.dizzy > 0 ? "dizzy" : cheering > 0 ? "cheer" : mood);
+      actor?.hold(mine ? mix : player.mix, dt, effects);
+      actor?.watch(nearest(actor, monsters.values()) ?? nearest(actor, up));
+      if (player.alive) { walkers.push({ x: px, z: py, r: 0.4 }); }
       if (player.alive && player.dizzy > 0 && Math.random() < dt * 3) { hud.float("?", ELEMENT_COLORS.v, px, 1.8, py, 30); }
     }
     for (const [id, zone] of state.zones) {
@@ -600,8 +628,17 @@ async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof c
         } else { winding.delete(id); }
       }
       monsters.get(id)?.updateMonster(dt, predict.value(monster, "x"), predict.value(monster, "y"), monster.windup, monster.frozen, monster.slowed, monster.shield > 0, effects);
+      const actor = monsters.get(id);
+      if (actor) {
+        actor.watch(nearest(actor, up));
+        actor.feel(monster.lost ? "dizzy" : phase === "lost" ? "cheer" : "");
+        walkers.push({ x: actor.x, z: actor.z, r: actor.height * 0.35 });
+        if (actor.stomped) {
+          actor.stomped = false;
+          if (Math.hypot(actor.x - x, actor.z - y) < 12) { scene.shake(0.16); }
+        }
+      }
       if (monster.lost && Math.random() < dt * 1.5) {
-        const actor = monsters.get(id);
         if (actor) { hud.float("?", 0xffc933, actor.x, actor.height, actor.z, 30); }
       }
     }
@@ -612,6 +649,7 @@ async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof c
       }
     }
 
+    for (const friend of friends.values()) { walkers.push({ x: friend.x, z: friend.z, r: friend.height * 0.35 }); }
     for (const [id, ally] of state.allies) { friends.get(id)?.updateFriend(dt, predict.value(ally, "x"), predict.value(ally, "y"), effects); }
     for (const friend of leavingFriends) {
       if (friend.updateFriend(dt, 0, 0, effects)) { continue; }
@@ -620,7 +658,9 @@ async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof c
       leavingFriends.delete(friend);
     }
     for (const [id, prop] of state.props) { scenery.health(id, prop.hp, effects); }
-    scenery.update(dt, effects);
+    scenery.update(dt, effects, walkers);
+    wildlife.update(dt, effects, walkers, x, y);
+    scene.cauldron.update(dt, effects, nearest({ x: 0, z: 0 }, monsters.values()), nearest({ x: 0, z: 0 }, up));
 
     const grand = grandNow(mix);
     const target = grand ? placeGrand(grand, x, y, aim.x, aim.z, facing) : place(solve(mix || "f").shape, false, x, y, aim.x, aim.z, facing, solve(mix || "f").size);

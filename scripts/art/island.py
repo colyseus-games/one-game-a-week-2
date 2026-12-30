@@ -31,18 +31,21 @@ def bones():
     for z, w in ((0.46, 0.15), (0.56, 0.18), (0.66, 0.17)):
         body.tube([(-w, 0.02, z), (-w * 0.6, -0.12, z - 0.02), (0, -0.15, z - 0.02), (w * 0.6, -0.12, z - 0.02), (w, 0.02, z)], [0.03, 0.035, 0.035, 0.035, 0.03], bone, 8)
     body.build()
-    head = Part("Hat", (0, 0, 0.78))
+    head = Part("Head", (0, 0, 0.78), body)
     head.ball((0, 0, 1.02), 0.27, bone, (1, 0.95, 0.92), seg=20)
-    head.ball((0, -0.1, 0.83), 0.17, bone, (1, 0.9, 0.6), seg=14)
+    head.ball((0, -0.08, 0.87), 0.15, bone, (1, 0.9, 0.5), seg=14)
     for side in (-1, 1):
         head.ball((side * 0.105, -0.215, 1.02), 0.085, ink, (1, 0.6, 1.1), seg=12)
         head.ball((side * 0.105, -0.262, 1.02), 0.035, ("glow_soul", "B98CFF"), seg=8)
     head.ball((0, -0.25, 0.92), 0.035, ink, (0.8, 0.5, 1.2), seg=8)
-    head.tube([(-0.11, -0.22, 0.82), (0, -0.255, 0.8), (0.11, -0.22, 0.82)], [0.02, 0.028, 0.02], ink, 8)
     head.build()
+    jaw = Part("Jaw", (0, 0, 0.86), head)  # it never stops rattling
+    jaw.ball((0, -0.12, 0.8), 0.16, bone, (1, 0.9, 0.5), seg=14)
+    jaw.tube([(-0.11, -0.22, 0.83), (0, -0.265, 0.82), (0.11, -0.22, 0.83)], [0.02, 0.028, 0.02], ink, 8)
+    jaw.build()
 
     def hand(side, name):
-        part = Part(name, (side * 0.2, 0, 0.68))
+        part = Part(name, (side * 0.2, 0, 0.68), body)
         part.tube([(side * 0.21, 0, 0.68), (side * 0.32, -0.04, 0.52), (side * 0.36, -0.14, 0.42)], [0.05, 0.035, 0.045], bone, 8)
         part.ball((side * 0.37, -0.2, 0.4), 0.09, bone, seg=10)
         if side < 0:  # the club is a bone too
@@ -67,15 +70,21 @@ def toad():
     body.lathe([(0, 0.12), (0.62, 0.14), (0.92, 0.42), (0.95, 0.72), (0.78, 1.05), (0.42, 1.25), (0, 1.3)], hide, scale=(1, 0.92, 1), seg=26)
     body.ball((0, -0.24, 0.5), 0.68, belly, (1, 0.98, 0.68), seg=20)
     body.tube([(-0.62, -0.62, 0.98), (-0.34, -0.8, 0.88), (0, -0.86, 0.86), (0.34, -0.8, 0.88), (0.62, -0.62, 0.98)], [0.03, 0.06, 0.07, 0.06, 0.03], ink, 8)
-    for side in (-1, 1):
-        body.ball((side * 0.42, -0.25, 1.3), 0.28, hide, seg=16)
-        body.ball((side * 0.42, -0.4, 1.36), 0.22, ("eye", GOLD), seg=16)
-        body.ball((side * 0.41, -0.58, 1.36), 0.09, ink, (1.5, 0.7, 0.7), seg=10)
     for x, y, z, r in ((0.6, 0.42, 0.9, 0.13), (-0.5, 0.5, 0.98, 0.15), (0.1, 0.72, 0.85, 0.14), (-0.75, 0.2, 0.6, 0.1)):
         body.ball((x, y, z), r, ("toad_wart", "3F7F35"), seg=10)
-    # the napkin
-    body.lathe([(0.05, 0), (0.2, -0.12), (0.3, -0.42), (0, -0.46)], ("napkin", PINK), at=(0, -0.86, 0.8), scale=(1, 0.22, 1), turn=tilt(x=-8), seg=12)
     body.build()
+    napkin = Part("Scarf", (0, -0.86, 0.8), body)
+    napkin.lathe([(0.05, 0), (0.2, -0.12), (0.3, -0.42), (0, -0.46)], ("napkin", PINK), at=(0, -0.88, 0.8), scale=(1, 0.22, 1), turn=tilt(x=-8), seg=12)
+    napkin.build()
+    stare = Part("Eyes", (0, -0.25, 1.15), body)
+    for side in (-1, 1):
+        stare.ball((side * 0.42, -0.25, 1.3), 0.28, hide, seg=16)
+        stare.ball((side * 0.42, -0.4, 1.36), 0.22, ("eye", GOLD), seg=16)
+        stare.ball((side * 0.41, -0.58, 1.36), 0.09, ink, (1.5, 0.7, 0.7), seg=10)
+    stare.build()
+    mouth = Part("Maw", (0, -0.72, 0.86), body)
+    mouth.ball((0, -0.72, 0.86), 0.36, ink, (1.3, 0.6, 0.9), seg=16)
+    mouth.build()
 
     def hand(side, name):
         part = Part(name, (side * 0.72, -0.3, 0.5))
@@ -99,23 +108,29 @@ def chicken():
     body = Part("Body", (0, 0, 0.55))
     body.lathe([(0, 0.22), (0.25, 0.26), (0.4, 0.45), (0.38, 0.65), (0.24, 0.84), (0, 0.9)], red, scale=(0.95, 1.15, 1), seg=22)
     body.ball((0, -0.18, 0.5), 0.29, hot, (1, 0.95, 1), seg=16)
-    for k, up in ((-1, 0.86), (0, 1.02), (1, 0.86)):  # a tail of flames
-        body.lathe([(0.12, 0), (0.15, 0.14), (0.08, 0.34), (0, 0.52)], hot if k == 0 else red, at=(k * 0.13, 0.32, 0.55), turn=tilt(x=-42, y=k * 24), seg=10)
     body.build()
-    head = Part("Hat", (0, -0.2, 0.82))
+    tail = Part("Tail", (0, 0.3, 0.55), body)
+    for k, up in ((-1, 0.86), (0, 1.02), (1, 0.86)):  # a tail of flames
+        tail.lathe([(0.12, 0), (0.15, 0.14), (0.08, 0.34), (0, 0.52)], hot if k == 0 else red, at=(k * 0.13, 0.32, 0.55), turn=tilt(x=-42, y=k * 24), seg=10)
+    tail.build()
+    head = Part("Head", (0, -0.2, 0.82), body)
     head.tube([(0, -0.18, 0.78), (0, -0.28, 1.0)], [0.2, 0.19], red)
     head.ball((0, -0.32, 1.06), 0.22, red, seg=16)
     head.lathe([(0.09, 0), (0.07, 0.1), (0, 0.22)], ("beak", GOLD), at=(0, -0.5, 1.03), turn=tilt(x=95), seg=10)
-    for y, r in ((-0.42, 0.075), (-0.31, 0.1), (-0.2, 0.08)):
-        head.ball((0, y, 1.29), r, tip, (0.7, 1, 1.2), seg=10)
     head.ball((0, -0.5, 0.9), 0.06, tip, (0.8, 0.8, 1.4), seg=8)
-    for side in (-1, 1):
-        head.ball((side * 0.12, -0.47, 1.12), 0.075, white, seg=12)
-        head.ball((side * 0.125 + 0.015, -0.53, 1.12), 0.035, ink, seg=8)
     head.build()
+    comb = Part("Sprout", (0, -0.31, 1.22), head)
+    for y, r in ((-0.42, 0.075), (-0.31, 0.1), (-0.2, 0.08)):
+        comb.ball((0, y, 1.29), r, tip, (0.7, 1, 1.2), seg=10)
+    comb.build()
+    stare = Part("Eyes", (0, -0.47, 1.12), head)
+    for side in (-1, 1):
+        stare.ball((side * 0.12, -0.47, 1.12), 0.08, white, seg=12)
+        stare.ball((side * 0.125 + 0.015, -0.535, 1.12), 0.035, ink, seg=8)
+    stare.build()
 
     def wing(side, name):
-        part = Part(name, (side * 0.33, 0, 0.68))
+        part = Part(name, (side * 0.33, 0, 0.68), body)
         part.ball((side * 0.52, 0.04, 0.66), 0.27, red, (1.1, 1, 0.35), seg=14)
         for k in range(3):
             part.lathe([(0.09, 0), (0.1, 0.1), (0, 0.32)], hot, at=(side * 0.66, 0.16 - k * 0.14, 0.66), turn=tilt(y=side * 90, z=-side * (k - 1) * 14), seg=8)
@@ -123,7 +138,7 @@ def chicken():
     limbs(HANDS, wing)
 
     def foot(side, name):
-        part = Part(name, (side * 0.13, 0, 0.28))
+        part = Part(name, (side * 0.13, 0, 0.28), body)
         part.tube([(side * 0.13, 0, 0.3), (side * 0.13, -0.02, 0.06)], [0.035, 0.035], ("beak", GOLD), 8)
         part.ball((side * 0.13, -0.08, 0.04), 0.07, ("beak", GOLD), (1.2, 1.5, 0.5), seg=8)
         part.build()
@@ -137,22 +152,29 @@ def snowman():
     body.lathe([(0, 0), (0.4, 0.02), (0.52, 0.2), (0.5, 0.42), (0.3, 0.62)], snow, seg=22)
     body.ball((0, 0, 0.8), 0.36, snow, seg=20)
     body.lathe([(0.24, 1.0), (0.31, 1.03), (0.31, 1.12), (0.24, 1.14)], scarf, seg=18)
-    body.tube([(0.2, -0.22, 1.05), (0.26, -0.34, 0.86), (0.24, -0.36, 0.68)], [0.07, 0.07, 0.08], scarf, 8)
     for z in (0.7, 0.88):
         body.ball((0, -0.35, z), 0.045, coal, seg=8)
     body.build()
-    head = Part("Hat", (0, 0, 1.1))
+    wool = Part("Scarf", (0.2, -0.24, 1.05), body)
+    wool.tube([(0.2, -0.24, 1.05), (0.26, -0.36, 0.86), (0.24, -0.38, 0.66)], [0.07, 0.07, 0.08], scarf, 8)
+    wool.build()
+    head = Part("Head", (0, 0, 1.1), body)
     head.ball((0, 0, 1.32), 0.28, snow, seg=20)
     for side in (-1, 1):
-        head.ball((side * 0.1, -0.255, 1.39), 0.045, coal, seg=8)
         head.tube([(side * 0.19, -0.23, 1.51), (side * 0.05, -0.28, 1.46)], [0.025, 0.025], coal, 8)
     head.lathe([(0.06, 0), (0.045, 0.16), (0, 0.34)], ("carrot", FIRE), at=(0, -0.25, 1.31), turn=tilt(x=88), seg=10)
-    # a bucket for a hat
-    head.lathe([(0, 1.86), (0.17, 1.86), (0.19, 1.8), (0.25, 1.56), (0.27, 1.53), (0, 1.53)], ("bucket", "6A5694"), at=(0.02, 0.02, 0), seg=18)
     head.build()
+    stare = Part("Eyes", (0, -0.255, 1.39), head)
+    for side in (-1, 1):
+        stare.ball((side * 0.1, -0.255, 1.39), 0.05, coal, seg=8)
+    stare.build()
+    # a bucket for a hat
+    bucket = Part("Hat", (0.02, 0.02, 1.53), head)
+    bucket.lathe([(0, 1.86), (0.17, 1.86), (0.19, 1.8), (0.25, 1.56), (0.27, 1.53), (0, 1.53)], ("bucket", "6A5694"), at=(0.02, 0.02, 0), seg=18)
+    bucket.build()
 
     def hand(side, name):
-        part = Part(name, (side * 0.32, 0, 0.88))
+        part = Part(name, (side * 0.32, 0, 0.88), body)
         part.tube([(side * 0.3, 0, 0.88), (side * 0.52, -0.06, 0.98), (side * 0.72, -0.12, 1.06)], [0.04, 0.035, 0.03], dark, 8)
         part.tube([(side * 0.58, -0.08, 1.0), (side * 0.66, -0.2, 0.96)], [0.028, 0.022], dark, 8)
         if side < 0:
@@ -168,20 +190,24 @@ def golem():
     body.lathe([(0, 0.42), (0.5, 0.44), (0.8, 0.75), (0.92, 1.2), (0.86, 1.65), (0.6, 1.98), (0, 2.08)], stone, seg=22, bend=lumpy)
     for x, y, z, r in ((0.45, 0.25, 1.9, 0.38), (-0.5, 0.1, 1.85, 0.32), (0.0, 0.5, 1.8, 0.4)):
         body.ball((x, y, z), r, moss, (1, 1, 0.5), seg=14)
-    for side in (-1, 1):
-        body.ball((side * 0.32, -0.8, 1.42), 0.2, white, seg=14)
-        body.ball((side * 0.29, -0.96, 1.42), 0.105, ink, seg=10)
-        body.ball((side * 0.26, -1.03, 1.47), 0.035, white, seg=6)
     body.tube([(-0.26, -0.88, 1.06), (0, -0.94, 0.98), (0.26, -0.88, 1.06)], [0.035, 0.05, 0.035], ink, 8)
-    body.tube([(0.15, 0, 2.0), (0.18, -0.02, 2.22), (0.25, -0.05, 2.38)], [0.035, 0.03, 0.03], ("stem_green", "4FA653"), 8)
+    body.build()
+    stare = Part("Eyes", (0, -0.8, 1.42), body)
+    for side in (-1, 1):
+        stare.ball((side * 0.32, -0.8, 1.42), 0.2, white, seg=14)
+        stare.ball((side * 0.29, -0.96, 1.42), 0.105, ink, seg=10)
+        stare.ball((side * 0.26, -1.03, 1.47), 0.035, white, seg=6)
+    stare.build()
+    flower = Part("Sprout", (0.15, 0, 2.0), body)
+    flower.tube([(0.15, 0, 2.0), (0.18, -0.02, 2.22), (0.25, -0.05, 2.38)], [0.035, 0.03, 0.03], ("stem_green", "4FA653"), 8)
     for k in range(5):
         a = math.radians(k * 72)
-        body.ball((0.27 + math.cos(a) * 0.11, -0.1, 2.42 + math.sin(a) * 0.11), 0.075, ("petal", PINK), seg=8)
-    body.ball((0.27, -0.15, 2.42), 0.07, ("pollen", GOLD), seg=8)
-    body.build()
+        flower.ball((0.27 + math.cos(a) * 0.11, -0.1, 2.42 + math.sin(a) * 0.11), 0.075, ("petal", PINK), seg=8)
+    flower.ball((0.27, -0.15, 2.42), 0.07, ("pollen", GOLD), seg=8)
+    flower.build()
 
     def hand(side, name):
-        part = Part(name, (side * 0.85, 0, 1.45))
+        part = Part(name, (side * 0.85, 0, 1.45), body)
         part.ball((side * 0.98, 0, 1.4), 0.24, pale, seg=12)
         part.ball((side * 1.14, -0.12, 1.0), 0.26, stone, seg=12)
         part.ball((side * 1.16, -0.3, 0.62), 0.36, pale, (1, 1, 0.9), seg=14)

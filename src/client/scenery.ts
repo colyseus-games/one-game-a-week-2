@@ -1,9 +1,9 @@
-import { Container3D, IcosahedronGeometry, Mesh3D, Vector3, type Geometry3D } from "@pixi/3d";
+import { Container3D, IcosahedronGeometry, Matrix4, Mesh3D, Ray, Vector3, type Geometry3D } from "@pixi/3d";
 import type { BreakEvent } from "../rooms/MyRoom.js";
 import { onLand } from "../shared/movement.js";
 import { FALL_SECONDS, PROPS, type PropKind, type Solid } from "../shared/scenery.js";
 import type { Effects } from "./effects.js";
-import { glow, makeModel, part, toon, type ModelName } from "./models.js";
+import { glow, makeModel, part, shadeless, toon, type ModelName } from "./models.js";
 import { fan, SWAMP_Y } from "./scene.js";
 
 /** What's in the way right now. Our own wizard is predicted with it, and everything that falls asks it for holes. */
@@ -29,7 +29,31 @@ const WOODEN: PropKind[] = ["treeA", "treeB", "stump", "barrel", "hut", "mushroo
 export const isWooden = (kind: PropKind) => WOODEN.includes(kind);
 
 interface Bit { node: Container3D; r: number; vx: number; vy: number; vz: number; spin: Vector3; age: number; life: number; size: number; x: number; z: number; turn: number; owner: Container3D | null; }
-interface Standing { id: string; kind: PropKind; node: Container3D; x: number; z: number; turn: number; hp: number; shake: number; age: number; going: number; }
+/** Things that are only pretending to be asleep: about how high their eyes are, and how big. */
+const GAZES: Partial<Record<PropKind, [up: number, size: number]>> = {
+  rockA: [0.4, 1.1], rockB: [0.4, 1.1], boulder: [0.8, 1.1], stump: [0.45, 0.85], treeA: [2.3, 1.35], treeB: [2.7, 1.35],
+};
+/** From the camera down to the ground. */
+const DOWN = new Vector3(0, -0.819, -0.574);
+/** Where the camera sees the surface of a model, if it looks at a point `up` meters over `x` and `z`. */
+function surface(model: Container3D, x: number, up: number, z: number): Vector3 | null {
+  let best: Vector3 | null = null;
+  model.traverse((mesh) => {
+    if (!(mesh instanceof Mesh3D)) { return; }
+    const world = mesh.getGlobalTransform();
+    const ray = new Ray(new Vector3(x - DOWN.x * 9, up - DOWN.y * 9, z - DOWN.z * 9), DOWN.clone()).applyMatrix4(new Matrix4().getInverse(world));
+    const far = mesh.geometry.bvh?.raycast(ray) ?? -1;
+    if (far < 0) { return; }
+    const at = ray.direction.clone().multiplyScalar(far).add(ray.origin).applyMatrix4(world);
+    if (!best || at.y > best.y) { best = at; }
+  });
+  return best;
+}
+/** How close somebody has to come to wake them. */
+const WAKES = 4.5;
+
+interface Gaze { eyes: Container3D; pupils: Container3D; x: number; y: number; open: number; blink: number; }
+interface Standing { gaze: Gaze | null; id: string; kind: PropKind; node: Container3D; x: number; z: number; turn: number; hp: number; shake: number; age: number; going: number; }
 interface Falling { tilt: Container3D; whole: Container3D; age: number; x: number; z: number; angle: number; }
 
 const lump = new IcosahedronGeometry({ radius: 1, detail: 0 });
@@ -42,6 +66,7 @@ export function createScenery(root: Container3D) {
   const falling: Falling[] = [];
   /** What stays on the ground until the next run. */
   const leftovers: Container3D[] = [];
+  let time = 0;
   const paints = new Map<number, ReturnType<typeof toon>>();
   const paint = (color: number) => {
     if (!paints.has(color)) { paints.set(color, toon(color)); }
@@ -72,13 +97,27 @@ export function createScenery(root: Container3D) {
       solids.push({ id, x, y: z, r, hole: kind === "hole" });
       const node = new Container3D({ parent: root, position: { x, y: 0, z } });
       node.rotation.y = turn;
+      let gaze: Gaze | null = null;
       if (kind === "hole") { makeHole(node, r); } else {
         const boulder = kind === "boulder";
         const model = makeModel((boulder ? "rockA" : kind) as ModelName, node);
         if (boulder) { model.scale.set(0.5, 1.9, 0.85); }
         if (kind === "hut") { model.scale.set(0.88, 0.88, 0.88); }
+        if (GAZES[kind]) {
+          // the eyes are toward the camera, however the thing itself is turned
+          const [up, size] = GAZES[kind];
+          const at = surface(model, x, up, z) ?? { x, y: up, z: z + r * 0.7 };
+          const holder = new Container3D({ parent: node });
+          holder.rotation.y = -turn;
+          const face = shadeless(makeModel("gaze", holder));
+          face.position.set(at.x - x, at.y + 0.02, at.z - z + 0.02);
+          face.rotation.x = -0.6;
+          face.scale.set(size, size, size);
+          const [eyes, pupils] = [part(face, "Eyes"), part(face, "Pupils")];
+          gaze = { eyes, pupils, x: pupils.position.x, y: pupils.position.y, open: 0, blink: Math.random() * 4 };
+        }
       }
-      standing.set(id, { id, kind, node, x, z, turn, hp, shake: 0, age: quick ? 1 : 0, going: 0 });
+      standing.set(id, { gaze, id, kind, node, x, z, turn, hp, shake: 0, age: quick ? 1 : 0, going: 0 });
     },
     /** It's gone for the simulation. If it broke, `broken` has already taken it away. */
     remove(id: string) {
@@ -158,16 +197,47 @@ export function createScenery(root: Container3D) {
       }
       it.hp = hp;
     },
-    update(dt: number, effects: Effects | null) {
+    /** `walkers` are those worth waking up for. */
+    update(dt: number, effects: Effects | null, walkers: readonly { x: number; z: number }[] = []) {
+      time += dt;
       for (const it of [...standing.values()]) {
         it.age += dt;
+        const { gaze } = it;
+        let closest: { x: number; z: number } | null = null;
+        let far = WAKES;
+        if (gaze || it.kind === "barrel" || it.kind === "mushroom") {
+          for (const walker of walkers) {
+            const distance = Math.hypot(walker.x - it.x, walker.z - it.z);
+            if (distance < far) { far = distance; closest = walker; }
+          }
+        }
+        if (gaze) {
+          const eager = 1 - Math.exp(-(closest ? 9 : 2) * dt);
+          gaze.open += ((closest ? 1 : 0) - gaze.open) * eager;
+          gaze.blink -= dt;
+          if (gaze.blink < -0.13) { gaze.blink = 1.5 + Math.random() * 4; }
+          gaze.eyes.scale.y = Math.max(0.1, gaze.blink < 0 ? 0.1 : gaze.open * (1 + it.shake * 0.4));
+          if (closest) {
+            const [dx, dz] = [(closest.x - it.x) / Math.max(0.5, far), (closest.z - it.z) / Math.max(0.5, far)];
+            gaze.pupils.position.x += (gaze.x + dx * 0.07 - gaze.pupils.position.x) * eager;
+            gaze.pupils.position.y += (gaze.y - dz * 0.06 - gaze.pupils.position.y) * eager;
+          }
+        }
         it.shake = Math.max(0, it.shake - dt * 3);
         if (it.going > 0) { it.going += dt * 3; }
         const grown = Math.min(1, it.age * 4);
         const pop = it.kind === "hole" ? grown : grown * (1 + Math.sin(grown * Math.PI) * 0.3);
         const size = Math.max(0.001, pop * (1 - Math.min(1, it.going)));
-        it.node.scale.set(size, size, size);
-        it.node.rotation.set(Math.sin(it.shake * 26) * it.shake * 0.12, it.turn, Math.cos(it.shake * 22) * it.shake * 0.1);
+        // mushrooms breathe, faster with company, and barrels are nervous
+        const breath = it.kind === "mushroom" ? Math.sin(time * (closest ? 7 : 2) + it.x) * (closest ? 0.07 : 0.04) : 0;
+        const nerves = it.kind === "barrel" && closest && far < 2.5 ? Math.sin(time * 45) * 0.035 : 0;
+        it.node.scale.set(size * (1 - breath), size * (1 + breath), size * (1 - breath));
+        it.node.rotation.set(Math.sin(it.shake * 26) * it.shake * 0.12 + nerves, it.turn, Math.cos(it.shake * 22) * it.shake * 0.1);
+        if (effects && it.kind === "hut" && Math.random() < dt * 2.2) {
+          const [cos, sin] = [Math.cos(it.turn), Math.sin(it.turn)];
+          effects.puff(0xf4f1e8, it.x + 0.84 * cos - 0.53 * sin, 3.3, it.z - 0.84 * sin - 0.53 * cos, between(0.16, 0.28), 2.2, 0.5, 0.8, 0);
+        }
+        if (effects && nerves !== 0 && Math.random() < dt * 14) { effects.puff(0xffc933, it.x + 0.15, 1.45, it.z, 0.07, 0.35, between(-1, 1), 1.5, between(-1, 1), 4); }
         if (it.going >= 1) {
           it.node.destroy({ children: true });
           standing.delete(it.id);

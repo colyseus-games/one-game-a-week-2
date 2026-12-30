@@ -385,11 +385,16 @@ export function createEffects(root: Container3D) {
         puff(0xcfa069, x + Math.cos(angle) * 2, 0.2, y + Math.sin(angle) * 2, between(0.3, 0.6), 0.6, Math.cos(angle) * 6, between(1, 4), Math.sin(angle) * 6, 9);
       }
     },
-    splash(x: number, y: number) {
-      for (let i = 0; i < 14; i++) {
-        const angle = (i / 14) * Math.PI * 2;
-        puff(i % 2 ? 0x5fb6b0 : 0xb8f3ff, x, SWAMP_Y, y, between(0.18, 0.4), 0.8, Math.cos(angle) * 2.2, between(5, 8), Math.sin(angle) * 2.2, 14);
+    splash(x: number, y: number, size = 1) {
+      for (let i = 0; i < 14 * size; i++) {
+        const angle = (i / (14 * size)) * Math.PI * 2;
+        puff(i % 2 ? 0x5fb6b0 : 0xb8f3ff, x, SWAMP_Y, y, between(0.18, 0.4) * size, 0.8, Math.cos(angle) * 2.2, between(5, 8) * Math.sqrt(size), Math.sin(angle) * 2.2, 14);
       }
+      this.ripple(x, y, 2.4 * size);
+    },
+    /** A ring that spreads over the swamp. */
+    ripple(x: number, y: number, r: number) {
+      add("disc", plainLook(0x5fb6b0), { x, y: SWAMP_Y + 0.1, z: y, w: r, life: 1.5, rough: 0.12, ink: 0, fade: 0.7, order: 1, play: (t, piece) => piece.set({ grow: ease(t), hollow: 0.1 + 0.88 * ease(Math.min(1, t * 1.1)) }) });
     },
     addZone(id: string, kind: string, x: number, y: number, r: number, by = "") {
       if (isGrand(kind)) { grands.start(id, kind, by, x, y, r); return; }

@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <base href="/" />
+    <title>Actors</title>
+    <style>body { margin: 0; background: #1e1430; } #game { position: fixed; width: 240px; height: 240px; visibility: hidden; } canvas { display: block; }</style>
+  </head>
+  <body>
+    <div id="game"></div>
+    <script type="module">
+      import { createFriend, createMonster, createWizard, HEIGHTS } from "/src/client/actors.ts";
+      import { createEffects } from "/src/client/effects.ts";
+      import { loadModels } from "/src/client/models.ts";
+      import { createScene } from "/src/client/scene.ts";
+      import { ALLIES } from "/src/shared/allies.ts";
+
+      const shots = new URLSearchParams(location.search).get("shots").split(",").map((shot) => shot.split("."));
+      const FRAMES = 8;
+      const SIZE = 240;
+      await loadModels();
+      const scene = await createScene();
+      const { app, view } = scene;
+      app.ticker.stop();
+      app.renderer.resize(SIZE, SIZE);
+      const sheet = Object.assign(document.createElement("canvas"), { width: FRAMES * SIZE, height: shots.length * SIZE });
+      const g = sheet.getContext("2d");
+      const effects = createEffects(view.root);
+      for (const [row, [who, what = "walk", every = "0.08"]] of shots.entries()) {
+        const actor = HEIGHTS[who] ? createMonster(view.root, who) : ALLIES[who] ? createFriend(view.root, who, 0) : createWizard(view.root, 0);
+        const speed = { walk: { bogling: 3.6, shellback: 1.9, popper: 3.9, spitter: 2.6, boss: 1.7 }[who] ?? 4.5, away: 4.5, side: 4.5 }[what] ?? 0;
+        let [x, z, time] = what === "climb" ? [23.5, 0, 0] : [-3, 7, 0];
+        const step = (dt) => {
+          const way = what === "side" ? Math.PI / 2 : 0.6;
+          x += Math.cos(way) * speed * dt;
+          z += Math.sin(way) * speed * dt;
+          if (what === "cheer" || what === "glum" || what === "dizzy") { actor.feel(what); }
+          const facing = what === "side" ? 0.5 : what === "away" ? way + Math.PI : speed ? way : 1.2;
+          if (HEIGHTS[who]) {
+            if (!speed && what !== "climb" && time < 0.1) { x += 0.02; z += 0.05; }
+            actor.updateMonster(dt, x, z, what === "hit" && time > 0.6 && time < 1.3, false, false, false, effects);
+          } else if (ALLIES[who]) { actor.updateFriend(dt, x, z, effects); } else {
+            actor.channel(what === "hit" && time > 0.9 && time < 1.3);
+            actor.hold?.("fw", dt, effects);
+            actor.updateWizard(dt, x, z, facing, what !== "out" || time < 1, false, false, false, effects);
+          }
+          const before = time;
+          time += dt;
+          if (what === "hit" && before < 1.3 && time >= 1.3) { actor.jab(); }
+          if (what === "out" && HEIGHTS[who] && before < 1 && time >= 1) { actor.beaten(effects); }
+          effects.update(dt, () => null);
+        };
+        for (let t = 0; t < (what === "climb" ? 0 : 1); t += 1 / 60) { step(1 / 60); }
+        for (let i = 0; i < FRAMES; i++) {
+          for (let t = 0; t < Number(`0.${every.replace("0.", "")}`) - 0.001; t += 1 / 60) { step(1 / 60); }
+          scene.update(1, x, z);
+          scene.cauldron.update(1 / 60, null);
+          const tall = actor.height;
+          view.camera.position.set(x, 3 + tall * 1.4, z + 9 + tall);
+          view.camera.lookAt({ x, y: tall * 0.55, z });
+          view.camera.fov = 7 + tall * 7;
+          app.render();
+          g.drawImage(app.canvas, i * SIZE, row * SIZE, SIZE, SIZE);
+        }
+        g.font = "20px sans-serif";
+        g.fillStyle = "#fff";
+        g.fillText(`${who} ${what}`, 8, row * SIZE + 24);
+        actor.model.visible = false;
+      }
+      document.body.append(sheet);
+      document.documentElement.dataset.ready = "true";
+    </script>
+  </body>
+</html>
