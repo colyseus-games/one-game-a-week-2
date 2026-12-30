@@ -3,13 +3,13 @@ import type { AllyKind } from "../shared/allies.js";
 import { ISLAND_R, MONSTERS, SLAM_RADIUS, type MonsterKind } from "../shared/constants.js";
 import { createRig, type Mood } from "./animate.js";
 import type { Effects } from "./effects.js";
-import { ELEMENT_COLORS, glow, makeModel, type ModelName } from "./models.js";
+import { ELEMENT_COLORS, ROBES, glow, makeModel, part, type ModelName } from "./models.js";
 import { SWAMP_Y } from "./scene.js";
 import { landed } from "./scenery.js";
 import { lookOf, spellMaterial } from "./shaders.js";
 
-const MODELS: Record<MonsterKind, ModelName> = { bogling: "bogling", shellback: "shellback", popper: "popper", spitter: "spitter", boss: "grumblestump" };
-export const HEIGHTS: Record<MonsterKind, number> = { bogling: 1.05, shellback: 1.6, popper: 0.95, spitter: 1.35, boss: 5 };
+const MODELS: Record<MonsterKind, ModelName> = { bogling: "bogling", shellback: "shellback", popper: "popper", spitter: "spitter", boss: "grumblestump", archmage: "wizard" };
+export const HEIGHTS: Record<MonsterKind, number> = { bogling: 1.05, shellback: 1.6, popper: 0.95, spitter: 1.35, boss: 5, archmage: 3 };
 
 const block = new IcosahedronGeometry({ radius: 1, detail: 0 });
 const ice = new FlatMaterial({ baseColor: 0xb8f3ff, alphaMode: "blend", alpha: 0.6, passes: { outline: true } });
@@ -35,7 +35,7 @@ interface Doll {
 const CLIMB = 0.75;
 
 /** Anything that walks: it squashes when it's hit, and hops when it's pushed. How it moves its limbs is in animate.ts. */
-function createActor(root: Container3D, name: ModelName, robe: number, height: number, turnSpeed: number) {
+function createActor(root: Container3D, name: ModelName, robe: number, height: number, turnSpeed: number, big = 1) {
   const model = makeModel(name, root, robe);
   const rig = createRig(model, name, height);
   const [hat, handL, handR, footL, footR] = ["Hat", "HandL", "HandR", "FootL", "FootR"].map((each) => rig.joints.get(each));
@@ -182,7 +182,7 @@ function createActor(root: Container3D, name: ModelName, robe: number, height: n
       this.x = d.x;
       this.z = d.z;
       pose(d.x, d.y, d.z, 0, 0, d.roll, d.dirX, d.dirZ);
-      model.scale.set(1 - squash * 0.6, 1 + squash, 1 - squash * 0.6);
+      model.scale.set((1 - squash * 0.6) * big, (1 + squash) * big, (1 - squash * 0.6) * big);
       loose = 1;
       dangle(dt, Math.min(1, Math.hypot(d.vx, d.vy, d.vz) / 9));
       [handL, handR, footL, footR].forEach((each, i) => each?.node.rotation.set(joints[i].x - (i < 2 ? 0.9 : 0), 0, joints[i].z));
@@ -252,7 +252,7 @@ function createActor(root: Container3D, name: ModelName, robe: number, height: n
       });
       const flat = squash + stretch;
       const back = born - 1;
-      const pop = Math.max(0.01, 1 + 2.7 * back ** 3 + 1.7 * back ** 2); // a little past its size, and back
+      const pop = big * Math.max(0.01, 1 + 2.7 * back ** 3 + 1.7 * back ** 2); // a little past its size, and back
       model.scale.set((1 - flat * 0.6) * pop, (1 + flat) * pop, (1 - flat * 0.6) * pop);
       let [px, py, pz] = [x, hop + up + this.y, z];
       if (climb < CLIMB) {
@@ -407,8 +407,10 @@ export function createFriend(root: Container3D, kind: AllyKind, robe: number) {
 }
 export type FriendActor = ReturnType<typeof createFriend>;
 
-export function createMonster(root: Container3D, kind: MonsterKind) {
-  const actor = createActor(root, MODELS[kind], -1, HEIGHTS[kind], 8);
+/** `robe` is for the wizards of the campaign: see `robeOf()`. */
+export function createMonster(root: Container3D, kind: MonsterKind, robe = -1) {
+  const actor = createActor(root, MODELS[kind], robe, HEIGHTS[kind], 8, kind === "archmage" ? HEIGHTS.archmage / 1.8 : 1);
+  if (kind === "archmage") { part(actor.model, "Tip").traverse((node) => { if (node instanceof Mesh3D) { node.material = sparkle(ROBES[robe]); } }); }
   const fuse = kind === "popper" ? actor.rig.joints.get("Tip").node : null;
   let fresh = true;
   /** Where his foot came down since the last frame. */

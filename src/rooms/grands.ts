@@ -120,7 +120,7 @@ export function createGrands(room: MyRoom) {
       const dock = [0, 1, 2, 3].map((i) => ({ x: Math.cos((i * Math.PI) / 2), y: Math.sin((i * Math.PI) / 2) })).sort((a, b) => a.x * x + a.y * y - b.x * x - b.y * y)[0];
       for (const { id, body } of bodies({ x, y }, GRANDS.portal.radius)) {
         const beast = room.beasts.get(id);
-        if (beast?.kind === "boss") { room.hurtBeast(beast, 60, by); continue; }
+        if (beast?.kind === "boss" || beast?.kind === "archmage") { room.hurtBeast(beast, 60, by); continue; }
         const along = DOCK_END - 1 - Math.random() * 3;
         const aside = (Math.random() - 0.5) * 2;
         Object.assign(body, { x: dock.x * along - dock.y * aside, y: dock.y * along + dock.x * aside, kx: 0, ky: 0 });

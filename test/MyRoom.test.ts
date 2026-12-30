@@ -3,6 +3,7 @@ import { ColyseusTestServer, boot } from "@colyseus/testing";
 
 import appConfig from "../src/app.config.js";
 import { MyRoomState, type MoveInput } from "../src/rooms/schema/MyRoomState.js";
+import { testCampaign } from "./campaign.js";
 import { ticket, useTickets } from "./tickets.js";
 import type { MyRoom } from "../src/rooms/MyRoom.js";
 import { ALLIES, isSummon } from "../src/shared/allies.js";
@@ -20,6 +21,8 @@ describe("testing your Colyseus app", () => {
   beforeEach(async () => {
     await colyseus.cleanup();
   });
+
+  testCampaign(() => colyseus);
 
   it("advances a player from its buffered input", async () => {
     const room = await colyseus.createRoom<MyRoomState>("my_room", {});

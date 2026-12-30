@@ -1,11 +1,14 @@
 import { FlatMaterial, Mesh3D, Model3D, type BaseMaterial3D, type Container3D, type Scene3DSource, type ShaderBit } from "@pixi/3d";
 import { ToonMaterial } from "@pixi/3d/extras";
 import { Assets, type ColorSource } from "pixi.js";
+import type { Paint } from "../shared/biomes.js";
 import { ELEMENTS, ELEMENT_RULES } from "../shared/spells.js";
 
 export const INK = 0x1e1430;
-export const ROBES = [0x8e44ec, 0xffc933, 0xff5fa2, 0xf4f1e8];
-const TRIMS = [0xffc933, 0x8e44ec, 0xf4f1e8, 0xff5fa2];
+/** Those of the players, then one for the wizard of every element. */
+export const ROBES: number[] = [0x8e44ec, 0xffc933, 0xff5fa2, 0xf4f1e8, ...ELEMENTS.map((element) => ELEMENT_RULES[element].color)];
+const TRIMS = [0xffc933, 0x8e44ec, 0xf4f1e8, 0xff5fa2, ...ELEMENTS.map(() => INK)];
+export const robeOf = (element: string) => 4 + ELEMENTS.indexOf(element as any);
 export const ELEMENT_COLORS: Record<string, number> = Object.fromEntries(ELEMENTS.map((element) => [element, ELEMENT_RULES[element].color]));
 
 const NAMES = [
@@ -53,14 +56,31 @@ const windBit: ShaderBit = {
   gl: { vertex: { beforeTransform: blow((type) => type, (n) => `vec${n}`, "uTime") } },
 };
 
-function dress(material: BaseMaterial3D, robe: number, outline: boolean, sway: number): BaseMaterial3D {
+/** What every land of the campaign has in a color of its own, by the names materials have in the models. */
+const PAINTED: Record<string, keyof Paint> = { leafsgreen: "leaf", leafsdark: "leaf", grass: "plant", stem_green: "plant", moss: "plant", dirt: "rock", stone: "rock" };
+/** Creatures keep their colors. */
+const SCENIC: ModelName[] = ["treeA", "treeB", "rockA", "rockB", "bush", "grass", "lily", "flower", "reed", "pillar", "wall", "hut"];
+const painted = new Map<BaseMaterial3D, keyof Paint>();
+let paint: Paint | null = null;
+/** Changes the plants and rocks that are there, and those to come. */
+export function paintModels(to: Paint) {
+  paint = to;
+  for (const [material, what] of painted) { (material as any).baseColor = to[what]; }
+}
+
+function dress(material: BaseMaterial3D, robe: number, outline: boolean, sway: number, scenic: boolean): BaseMaterial3D {
   const { label } = material;
   const color = label === "robe" ? ROBES[robe] : label === "trim" && robe >= 0 ? TRIMS[robe] : (material as any).baseColor;
-  const key = `${label.startsWith("glow")}${outline}${color}/${sway}`;
+  const what = scenic ? PAINTED[label] : undefined;
+  const key = `${label.startsWith("glow")}${outline}${color}/${sway}/${what}`;
   let made = materials.get(key);
   if (!made) {
     made = label.startsWith("glow") ? glow(color) : toon(color, { outline, doubleSided: !outline, ...(sway > 0 ? { extraBits: [windBit] } : {}) });
     if (sway > 0) { (made as ToonMaterial).data.sway = sway; }
+    if (what) {
+      painted.set(made, what);
+      if (paint) { (made as any).baseColor = paint[what]; }
+    }
     materials.set(key, made);
   }
   return made;
@@ -77,7 +97,7 @@ export async function loadModels(onProgress = (_share: number) => {}) {
 /** `robe` is the player's color, for wizards. */
 export function makeModel(name: ModelName, parent: Container3D, robe = -1): Model3D {
   const model = new Model3D({ source: sources.get(name), parent });
-  model.materials = (material) => dress(material, robe, !THIN.includes(name), WIND[name] ?? 0);
+  model.materials = (material) => dress(material, robe, !THIN.includes(name), WIND[name] ?? 0, SCENIC.includes(name));
   return model;
 }
 

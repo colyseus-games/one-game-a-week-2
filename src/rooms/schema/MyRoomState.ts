@@ -3,6 +3,7 @@ import type { AllyKind } from "../../shared/allies.js";
 import type { MonsterKind } from "../../shared/constants.js";
 import type { GrandKind } from "../../shared/grands.js";
 import type { PropKind } from "../../shared/scenery.js";
+import type { Element } from "../../shared/spells.js";
 import type { ThemeName } from "../../shared/waves.js";
 
 /**
@@ -32,6 +33,11 @@ export const Player = schema({
   grand: t.uint8(),
   /** Waves they have survived, in this run and all before: what unlocks elements. */
   waves: t.uint32(),
+  /** The elements they can mix as often as they like. */
+  known: t.string(),
+  /** Campaign only: loose elements, each good for one spell, and the element they started with. */
+  pouch: t.string(),
+  start: t.string(),
   aim: t.float32(),
   /** The elements they're holding, for everyone to see. */
   mix: t.string(),
@@ -94,6 +100,13 @@ export const Ally = schema({
 }, "Ally");
 export type Ally = SchemaType<typeof Ally>;
 
+/** Campaign only: a loose element on the ground. */
+export const Orb = schema({
+  element: t.string<Element>(),
+  x: t.float32(), y: t.float32(),
+}, "Orb");
+export type Orb = SchemaType<typeof Orb>;
+
 export const Award = schema({
   title: t.string(),
   detail: t.string(),
@@ -108,8 +121,13 @@ export const MyRoomState = schema({
   zones: t.map(Zone),
   props: t.map(Prop),
   allies: t.map(Ally),
+  orbs: t.map(Orb),
+  /** Campaign only: the land they're in and the one that's next, by element. Empty in the ordinary game. */
+  biome: t.string<Element | "">().default(""),
+  next: t.string<Element | "">().default(""),
   /** `break` counts down to the next wave. */
   phase: t.string<"break" | "wave" | "won" | "lost">().default("break"),
+  /** In the campaign, which land this is of all ten. */
   wave: t.uint8().default(1),
   /** What kind of wave it is. */
   theme: t.string<ThemeName>().default("rush"),

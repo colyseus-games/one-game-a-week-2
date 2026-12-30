@@ -33,6 +33,7 @@ const BOOMS: Record<BoomEvent["kind"], { ground: number; bits: number[]; look?: 
   crush: { ground: ELEMENT_COLORS.d, bits: [ELEMENT_COLORS.d, ELEMENT_COLORS.v, 0xf4f1e8], look: lookOf("ddv") },
   drop: { ground: ELEMENT_COLORS.v, bits: [ELEMENT_COLORS.v, 0xcfa069, 0xf4f1e8], look: lookOf("vvl") },
   dawn: { ground: 0, bits: [] },
+  thunder: { ground: ELEMENT_COLORS.t, bits: [ELEMENT_COLORS.t, 0xffffff], look: lookOf("t") },
   timber: { ground: 0, bits: [0xcfa069, 0xe0a458] },
   rubble: { ground: 0, bits: [0xb3afcb, 0xcfa069] },
   spores: { ground: ELEMENT_COLORS.l, bits: [ELEMENT_COLORS.l, 0xff5fa2, 0xf4f1e8], look: lookOf("lv") },
@@ -89,7 +90,7 @@ interface Fade {
 }
 interface Shot { event: ShotEvent; gone: number; total: number; trail: number; pieces: Piece[]; }
 interface Lob { mesh: Mesh3D; event: ActEvent; from: { x: number; y: number; z: number }; color: number; age: number; tongue: boolean; }
-interface Threat { rock?: Piece[]; ring: Mesh3D; fill: Mesh3D; materials: FlatMaterial[]; goo: Mesh3D | null; event: ThreatEvent; from: { x: number; z: number }; age: number; }
+interface Threat { size: number; rock?: Piece[]; ring: Mesh3D; fill: Mesh3D; materials: FlatMaterial[]; goo: Mesh3D | null; event: ThreatEvent; from: { x: number; z: number }; age: number; }
 
 /** A chunky star standing on its tip, 1 m from the middle to its points. */
 const STAR = (() => {
@@ -315,6 +316,7 @@ export function createEffects(root: Container3D) {
     boom({ kind, x, y, r, hits }: BoomEvent) {
       const { ground, bits, look } = BOOMS[kind];
       if (bits.length === 0) { return; }
+      if (kind === "thunder") { grands.zap({ sky: true, points: [[x + 0.8, y], [x, y]], hits: [] }); }
       if (ground) {
         if (kind === "deepfreeze" || kind === "drop") { add("disc", look, { x, y: 0.06, z: y, w: r, life: 0.8, rough: 0.8, order: 1 }); } else { explode(look, x, y, r, kind === "goo" ? 0.4 : 0.5); }
         flash("self", 0xffffff, 0.85, 0.12, r / SELF_RADIUS, 0.2).position.set(x, 0.07, y);
@@ -337,10 +339,13 @@ export function createEffects(root: Container3D) {
     },
     /** Something is about to land: the circle fills up until it does. */
     threat(event: ThreatEvent, from: { x: number; z: number }) {
-      const size = event.r / SELF_RADIUS;
-      const ring = footprint("self", DANGER, 0.3);
-      const fill = footprint("self", DANGER, 0.4);
-      for (const { mesh } of [ring, fill]) { mesh.position.set(event.x, 0.06, event.y); }
+      // a spell shows its own shape, everything else is a circle
+      const { placed } = event;
+      const shape = placed && !placed.self ? placed.shape : "self";
+      const size = placed ? (placed.self ? 1 : placed.size) : event.r / SELF_RADIUS;
+      const ring = footprint(shape, DANGER, 0.3);
+      const fill = footprint(shape, DANGER, 0.4);
+      for (const { mesh } of [ring, fill]) { if (placed) { put(mesh, placed); } else { mesh.position.set(event.x, 0.06, event.y); } }
       ring.mesh.scale.set(size, 1, size);
       fill.mesh.scale.set(0.01, 1, 0.01);
       if (event.from) { from = { x: event.from.x, z: event.from.y }; }
@@ -353,7 +358,7 @@ export function createEffects(root: Container3D) {
         add("cone", lookOf("f"), { x: event.x, y: 20, z: event.y, w: ROCK_TAIL, h: 0.6, d: 0.6, flow: -9, rough: 1.4, wobble: 0.05, order: 4, play: (_t, piece) => piece.set({ grow: 1, erode: 0.1 }) }),
       ] : undefined;
       if (rock) { rock[1].mesh.rotation.set(0, 0, -Math.PI / 2 - ROCK_LEAN); }
-      threats.push({ rock, ring: ring.mesh, fill: fill.mesh, materials: [ring.material, fill.material], goo, event, from: { ...from }, age: 0 });
+      threats.push({ size, rock, ring: ring.mesh, fill: fill.mesh, materials: [ring.material, fill.material], goo, event, from: { ...from }, age: 0 });
     },
     /** A bit for each dock that's about to be busy. */
     docks(mask: number) {
@@ -462,7 +467,7 @@ export function createEffects(root: Container3D) {
         threat.age += dt;
         const { event, from, goo } = threat;
         const t = Math.min(1, threat.age / event.seconds);
-        const size = Math.max(0.01, (event.r / SELF_RADIUS) * t);
+        const size = Math.max(0.01, threat.size * t);
         threat.fill.scale.set(size, 1, size);
         goo?.position.set(from.x + (event.x - from.x) * t, 1 - t + 12 * t * (1 - t), from.z + (event.y - from.z) * t);
         for (const [i, piece] of (threat.rock ?? []).entries()) {

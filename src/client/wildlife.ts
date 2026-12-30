@@ -94,6 +94,10 @@ export function createWildlife(root: Container3D, { plants: greens, floaters }: 
   let time = 0;
 
   return {
+    /** Another land, with other things in the way: what would grow through them is gone. */
+    settle(solids: readonly { x: number; y: number; r: number }[]) {
+      for (const it of plants) { it.node.visible = !solids.some((solid) => Math.hypot(solid.x - it.x, solid.y - it.z) < solid.r + 0.2); }
+    },
     /** `x` and `z` are what the camera looks at. */
     update(dt: number, effects: Effects, walkers: readonly Walker[], x: number, z: number) {
       time += dt;

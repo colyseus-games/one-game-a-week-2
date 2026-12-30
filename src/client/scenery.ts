@@ -3,6 +3,7 @@ import type { BreakEvent } from "../rooms/MyRoom.js";
 import { onLand } from "../shared/movement.js";
 import { FALL_SECONDS, PROPS, type PropKind, type Solid } from "../shared/scenery.js";
 import type { Effects } from "./effects.js";
+import { lumpsOf, makeChest, makeLandmark, sparkOf } from "./landmarks.js";
 import { glow, makeModel, part, shadeless, toon, type ModelName } from "./models.js";
 import { fan, SWAMP_Y } from "./scene.js";
 
@@ -67,6 +68,8 @@ export function createScenery(root: Container3D) {
   /** What stays on the ground until the next run. */
   const leftovers: Container3D[] = [];
   let time = 0;
+  /** The land of the campaign, by its element. */
+  let land = "";
   const paints = new Map<number, ReturnType<typeof toon>>();
   const paint = (color: number) => {
     if (!paints.has(color)) { paints.set(color, toon(color)); }
@@ -93,12 +96,18 @@ export function createScenery(root: Container3D) {
   }
 
   return {
+    /** Which landmarks there are from now on. */
+    enter(element: string) { land = element; },
     add(id: string, kind: PropKind, x: number, z: number, r: number, turn: number, hp: number, quick = false) {
       solids.push({ id, x, y: z, r, hole: kind === "hole" });
       const node = new Container3D({ parent: root, position: { x, y: 0, z } });
       node.rotation.y = turn;
       let gaze: Gaze | null = null;
-      if (kind === "hole") { makeHole(node, r); } else {
+      if (kind === "hole") { makeHole(node, r); } else if (kind === "landmark" || kind === "chest") {
+        // their front is toward the camera
+        node.rotation.y = turn = kind === "chest" ? 0 : Math.sin(turn) * 0.35;
+        if (kind === "chest") { makeChest(node); } else { makeLandmark(node, land); }
+      } else {
         const boulder = kind === "boulder";
         const model = makeModel((boulder ? "rockA" : kind) as ModelName, node);
         if (boulder) { model.scale.set(0.5, 1.9, 0.85); }
@@ -157,7 +166,7 @@ export function createScenery(root: Container3D) {
       effects.burst(isWooden(kind) ? 0xe0a458 : 0xb3afcb, x, z, 12, 5, 0.2, 0.6);
       const names = PARTS[kind];
       if (!names) {
-        const colors = LUMPS[kind];
+        const colors = kind === "landmark" ? lumpsOf(land) : kind === "chest" ? [0x9a5a34, 0xffc933] : LUMPS[kind];
         const { r } = PROPS[kind];
         for (let i = 0; i < 9; i++) {
           const size = r * between(0.18, 0.42);
@@ -205,7 +214,7 @@ export function createScenery(root: Container3D) {
         const { gaze } = it;
         let closest: { x: number; z: number } | null = null;
         let far = WAKES;
-        if (gaze || it.kind === "barrel" || it.kind === "mushroom") {
+        if (gaze || it.kind === "chest" || it.kind === "landmark" || it.kind === "barrel" || it.kind === "mushroom") {
           for (const walker of walkers) {
             const distance = Math.hypot(walker.x - it.x, walker.z - it.z);
             if (distance < far) { far = distance; closest = walker; }
@@ -230,14 +239,17 @@ export function createScenery(root: Container3D) {
         const size = Math.max(0.001, pop * (1 - Math.min(1, it.going)));
         // mushrooms breathe, faster with company, and barrels are nervous
         const breath = it.kind === "mushroom" ? Math.sin(time * (closest ? 7 : 2) + it.x) * (closest ? 0.07 : 0.04) : 0;
-        const nerves = it.kind === "barrel" && closest && far < 2.5 ? Math.sin(time * 45) * 0.035 : 0;
+        const nerves = (it.kind === "barrel" || it.kind === "chest") && closest && far < 2.5 ? Math.sin(time * 45) * 0.035 : 0;
         it.node.scale.set(size * (1 - breath), size * (1 + breath), size * (1 - breath));
         it.node.rotation.set(Math.sin(it.shake * 26) * it.shake * 0.12 + nerves, it.turn, Math.cos(it.shake * 22) * it.shake * 0.1);
+        if (effects && (it.kind === "landmark" || it.kind === "chest") && Math.random() < dt * (closest ? 9 : 3)) {
+          effects.puff(it.kind === "chest" ? 0xffc933 : sparkOf(land), it.x + between(-0.6, 0.6), it.kind === "chest" ? 0.9 : between(0.8, 2.2), it.z + between(-0.4, 0.4), between(0.06, 0.13), 1.1, 0, between(0.8, 1.6), 0);
+        }
         if (effects && it.kind === "hut" && Math.random() < dt * 2.2) {
           const [cos, sin] = [Math.cos(it.turn), Math.sin(it.turn)];
           effects.puff(0xf4f1e8, it.x + 0.84 * cos - 0.53 * sin, 3.3, it.z - 0.84 * sin - 0.53 * cos, between(0.16, 0.28), 2.2, 0.5, 0.8, 0);
         }
-        if (effects && nerves !== 0 && Math.random() < dt * 14) { effects.puff(0xffc933, it.x + 0.15, 1.45, it.z, 0.07, 0.35, between(-1, 1), 1.5, between(-1, 1), 4); }
+        if (effects && nerves !== 0 && it.kind === "barrel" && Math.random() < dt * 14) { effects.puff(0xffc933, it.x + 0.15, 1.45, it.z, 0.07, 0.35, between(-1, 1), 1.5, between(-1, 1), 4); }
         if (it.going >= 1) {
           it.node.destroy({ children: true });
           standing.delete(it.id);

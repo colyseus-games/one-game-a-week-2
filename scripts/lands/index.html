@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <base href="/" />
+    <title>Lands</title>
+    <style>body { margin: 0; background: #1e1430; } #game { position: fixed; width: 760px; height: 480px; visibility: hidden; } canvas { display: block; }</style>
+  </head>
+  <body>
+    <div id="game"></div>
+    <script type="module">
+      import { createMonster, createWizard } from "/src/client/actors.ts";
+      import { createEffects } from "/src/client/effects.ts";
+      import { loadModels, robeOf } from "/src/client/models.ts";
+      import { createScene } from "/src/client/scene.ts";
+      import { createScenery } from "/src/client/scenery.ts";
+      import { createWildlife } from "/src/client/wildlife.ts";
+      import { BIOMES, layoutOf } from "/src/shared/biomes.ts";
+      import { PROPS } from "/src/shared/scenery.ts";
+
+      const lands = new URLSearchParams(location.search).get("lands").split(",");
+      const [W, H, COLUMNS] = [760, 480, Math.min(2, lands.length)];
+      await loadModels();
+      const scene = await createScene();
+      const { app, view } = scene;
+      app.ticker.stop();
+      app.renderer.resize(W, H);
+      const sheet = Object.assign(document.createElement("canvas"), { width: COLUMNS * W, height: Math.ceil(lands.length / COLUMNS) * H });
+      const g = sheet.getContext("2d");
+      const effects = createEffects(view.root);
+      const scenery = createScenery(view.root);
+      const wildlife = createWildlife(view.root, scene);
+      const wizard = createWizard(view.root, 0);
+      for (const [i, element] of lands.entries()) {
+        const { paint } = BIOMES[element];
+        const props = layoutOf(element);
+        scenery.clear();
+        scenery.enter(element);
+        scene.paint(paint);
+        props.forEach(([kind, x, y, turn], j) => scenery.add(`${element}${j}`, kind, x, y, PROPS[kind].r, turn, PROPS[kind].hp, true));
+        wildlife.settle(props.map(([kind, x, y]) => ({ x, y, r: PROPS[kind].r })));
+        const boss = createMonster(view.root, "archmage", robeOf(element));
+        for (let t = 0; t < 40; t++) {
+          boss.updateMonster(1 / 30, 6 + t * 0.01, 7 + t * 0.02, false, false, false, false, effects);
+          wizard.updateWizard(1 / 30, 3.4, 8, 0, true, false, false, false, effects);
+          scenery.update(1 / 30, effects, [{ x: 3.4, z: 8 }]);
+          scene.cauldron.update(1 / 30, effects);
+          wildlife.update(1 / 30, effects, [], 6, 7);
+          effects.update(1 / 30, () => null);
+          scene.update(1, 6.5, 8);
+        }
+        app.render();
+        g.drawImage(app.canvas, (i % COLUMNS) * W, Math.floor(i / COLUMNS) * H, W, H);
+        boss.destroyAll();
+      }
+      document.body.append(sheet);
+      document.documentElement.dataset.ready = "true";
+    </script>
+  </body>
+</html>

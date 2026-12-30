@@ -69,6 +69,28 @@ export const ELEMENT_RULES: Record<Element, ElementRule> = RULES;
 /** Whether someone who survived that many waves can mix it. */
 export const isUnlocked = (mix: string, waves: number) => [...mix].every((element) => (ELEMENT_RULES[element as Element].waves ?? 0) <= waves);
 
+/** The elements someone has for good in the ordinary game: by the waves they survived, and the wizards they beat in the campaign. */
+export const unlocked = (waves: number, mastered: string) => ELEMENTS.filter((element) => isUnlocked(element, waves) || mastered.includes(element)).join("");
+
+/** What's left of a pouch of loose elements after a mix, or null when it takes more than there is. Known elements cost nothing. */
+export function spend(mix: string, known: string, pouch: string): string | null {
+  for (const element of mix) {
+    if (known.includes(element)) { continue; }
+    if (!pouch.includes(element)) { return null; }
+    pouch = pouch.replace(element, "");
+  }
+  return pouch;
+}
+export const canMix = (mix: string, known: string, pouch = "") => spend(mix, known, pouch) !== null;
+/** How many loose elements fit in a pouch. */
+export const POUCH = 9;
+
+/** In the campaign, every copy of the element someone started with hits monsters for at least this much. */
+const BITE = 10;
+/** The damage that adds to a mix. */
+export const biteOf = (mix: string, start: string) =>
+  start === "" ? 0 : (mix.split(start).length - 1) * Math.max(0, BITE - (ELEMENT_RULES[start as Element].each.damage ?? 0));
+
 export const MAX_MIX = 3;
 export const AIM_RANGE = 10;
 export const COOLDOWN = 0.6;

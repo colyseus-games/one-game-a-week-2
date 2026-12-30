@@ -1,8 +1,9 @@
 import { Container, Graphics, Text, type Application, type FederatedPointerEvent, type Point } from "pixi.js";
 import { ALLIES, type AllyKind } from "../shared/allies.js";
+import { BIOMES } from "../shared/biomes.js";
 import { CAULDRON_HP, DOCK_END, WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
 import { GRANDS, GRAND_COOLDOWN, GRAND_KINDS, grandOf } from "../shared/grands.js";
-import { COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, describe, isUnlocked, nameOf, type Element } from "../shared/spells.js";
+import { COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, biteOf, canMix, describe, nameOf, type Element } from "../shared/spells.js";
 import { THEMES } from "../shared/waves.js";
 import type { MyRoomState } from "../rooms/schema/MyRoomState.js";
 import { HEIGHTS } from "./actors.js";
@@ -123,7 +124,11 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
     return texts;
   });
   const overlay = new Container();
-  app.stage.addChild(world, edges, overlay);
+  const curtain = new Graphics();
+  let curtainAge = 9;
+  /** Seconds in this land. */
+  let landAge = 0;
+  app.stage.addChild(world, edges, curtain, overlay);
   edges.visible = false;
 
   const names = new Map<string, Text>();
@@ -143,8 +148,11 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   let builtFor = "";
   let bookOpen = false;
   let page = 0;
-  /** How many waves our player survived, for what's still locked. */
+  /** How many waves our player survived, what they can mix for good and with their pouch, and whether this is the campaign. */
   let waves = 0;
+  let known = "";
+  let pouch = "";
+  let campaign = false;
   const upright = () => app.screen.width < app.screen.height * 0.8;
   const flat = () => app.screen.width > app.screen.height * 1.85 && app.screen.height < 520;
   const screenKind = () => `${upright()} ${flat()} ${device.touch}`;
@@ -195,8 +203,8 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       box.addChild(board(cell * columns + 10, h), signs, title, how);
       kinds.forEach((kind, i) => {
         const { mix, name } = GRANDS[kind];
-        const missing = [...new Set(mix)].filter((element) => !isUnlocked(element, waves)).map((element) => ELEMENT_RULES[element as Element]);
-        const does = missing.length > 0 ? `needs ${missing.map((each) => each.name).join(" and ")}, after ${Math.max(...missing.map((each) => each.waves))} waves` : GRANDS[kind].does;
+        const missing = [...new Set(mix)].filter((element) => !canMix(element, known, pouch)).map((element) => ELEMENT_RULES[element as Element]);
+        const does = missing.length > 0 ? `needs ${missing.map((each) => each.name).join(" and ")}${campaign ? "" : `, after ${Math.max(...missing.map((each) => each.waves))} waves`}` : GRANDS[kind].does;
         const left = (cell * columns) / -2 + (i % columns) * cell + 16;
         const y = -h / 2 + 105 + Math.floor(i / columns) * 72;
         [...mix].forEach((element, j) => {
@@ -231,8 +239,8 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       toggleBook();
       return true;
     },
-    /** `survived` is how many waves this player has behind them, as far as this browser knows. */
-    showMenu: (message: string, survived: number, onPlay: () => void) => open(() => {
+    /** `have` are the elements this player can mix, as far as this browser knows. */
+    showMenu: (message: string, have: string, onPlay: () => void, onCampaign: () => void) => open(() => {
       const tall = upright();
       const menu = new Container();
       const title = label(78, 0xffc933, tall ? "Oops,\nAll Wizards" : "Oops, All Wizards");
@@ -253,7 +261,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         sign(rows, element, x, y, 1.7);
         const name = label(20, ELEMENT_COLORS[element], device.touch ? ELEMENT_RULES[element].name : `${ELEMENT_RULES[element].key}  ${ELEMENT_RULES[element].name}`);
         name.position.set(x, y + 34);
-        const locked = !isUnlocked(element, survived);
+        const locked = !have.includes(element);
         const does = label(15, locked ? 0xffc933 : CREAM, locked ? `after ${ELEMENT_RULES[element].waves} waves` : ELEMENT_RULES[element].verb);
         for (const text of [name, does]) { text.scale.set(Math.min(1, (wide - 6) / text.width)); }
         does.position.set(x, y + 58);
@@ -267,11 +275,54 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         : "Mix 1 to 3 elements, then left click to cast. Spells hit everyone.\nRight click casts on yourself: water makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix\nB opens the book of grand spells");
       how.y = tall ? 170 : 80;
       const play = button("Play", 0x8e44ec, onPlay);
-      play.y = tall ? 320 : 200;
+      const journey = button("Campaign", 0xff6b2c, onCampaign);
+      play.position.set(-118, tall ? 320 : 200);
+      journey.position.set(68, tall ? 320 : 200);
       menu.addChildAt(back, 0);
       menu.addChildAt(rows, 1);
-      menu.addChild(title, tagline, how, play);
+      menu.addChild(title, tagline, how, play, journey);
       show(menu, tall ? 460 : 900, tall ? 800 : 520);
+    }),
+    /** The campaign begins with one element. `have` are those to choose from, and `mastered` those whose wizard is beaten. */
+    showStart: (have: string, mastered: string, onPick: (element: Element) => void, onBack: () => void) => open(() => {
+      const tall = upright();
+      const columns = tall ? 2 : 5;
+      const [cellW, cellH] = tall ? [212, 104] : [176, 140];
+      const w = columns * cellW + 30;
+      const h = Math.ceil(ELEMENTS.length / columns) * cellH + 130;
+      const box = new Container();
+      const title = label(tall ? 34 : 44, 0xffc933, "Pick your first element");
+      title.y = -h / 2 + 8;
+      const sub = label(17, CREAM, `Ten lands, ten wizards. Beat one and their element is yours for good.${tall ? "\n" : " "}Until then, find elements in chests and on monsters.`);
+      sub.y = -h / 2 + (tall ? 58 : 58);
+      sub.scale.set(Math.min(1, (w - 30) / sub.width));
+      box.addChild(board(w, h), title, sub);
+      ELEMENTS.forEach((element, i) => {
+        const open = have.includes(element);
+        const cell = new Container();
+        cell.position.set(((i % columns) - (columns - 1) / 2) * cellW, -h / 2 + 90 + (Math.floor(i / columns) + 0.5) * cellH);
+        const back = new Graphics().roundRect(-cellW / 2 + 6, -cellH / 2 + 5, cellW - 12, cellH - 10, 16).fill({ color: open ? 0x4a3478 : 0x2b2044 }).stroke({ color: open ? ELEMENT_COLORS[element] : 0x4d3d70, width: 3 });
+        const rows = new Graphics();
+        sign(rows, element, tall ? -cellW / 2 + 40 : 0, tall ? 0 : -26, open ? 2.1 : 1.5);
+        const name = label(23, open ? 0xffffff : 0x9a8ac0, ELEMENT_RULES[element].name);
+        const does = label(14, mastered.includes(element) ? 0x5dff8f : open ? CREAM : 0xffc933, mastered.includes(element) ? "wizard beaten!" : open ? ELEMENT_RULES[element].verb : tall ? "beat its wizard" : "beat its wizard first");
+        name.position.set(tall ? 26 : 0, tall ? -13 : 22);
+        does.position.set(tall ? 26 : 0, tall ? 17 : 48);
+        does.scale.set(Math.min(1, (cellW - (tall ? 90 : 24)) / does.width));
+        cell.addChild(back, rows, name, does);
+        if (open) {
+          cell.eventMode = "static";
+          cell.cursor = "pointer";
+          cell.on("pointerover", () => cell.scale.set(1.05));
+          cell.on("pointerout", () => cell.scale.set(1));
+          cell.on("pointerdown", (e: FederatedPointerEvent) => { if (e.button === 0) { onPick(element); } });
+        } else { cell.alpha = 0.8; }
+        box.addChild(cell);
+      });
+      const back = button("Back", 0x8e44ec, onBack);
+      back.y = h / 2 + 14;
+      box.addChild(back);
+      show(box, w + 30, h + 90);
     }),
     showMessage: (text: string, action?: string, onClick?: () => void) => open(() => {
       const box = new Container();
@@ -285,7 +336,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       }
       show(box, 640, 240);
     }),
-    showResults: (state: MyRoomState, news: string, onAgain: () => void) => open(() => {
+    showResults: (state: MyRoomState, news: string, onAgain: () => void, onMenu: () => void) => open(() => {
       const won = state.phase === "won";
       const count = state.awards.length;
       const tall = upright();
@@ -294,9 +345,10 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       const rowH = tall ? 82 : 62;
       const h = (tall ? 215 : 200) + Math.ceil(count / columns) * rowH;
       const box = new Container();
-      const title = label(tall ? 44 : 56, won ? 0x5dff8f : 0xff6b2c, won ? "The cauldron lives!" : "The cauldron broke!");
+      const title = label(tall ? 44 : 56, won ? 0x5dff8f : 0xff6b2c, campaign ? (won ? "All the wizards are beaten!" : "The brew ran out!") : won ? "The cauldron lives!" : "The cauldron broke!");
       title.y = -h / 2 + 10;
-      const sub = label(19, news ? 0xffc933 : CREAM, news || won
+      title.scale.set(Math.min(1, (cell * columns - 30) / title.width));
+      const sub = label(19, news ? 0xffc933 : CREAM, campaign ? (won ? "The swamp has never been this quiet" : `${BIOMES[state.biome as Element].name} got you this time.${tall ? "\n" : " "}Every element you won is still yours`) : news || won
         ? news || `All five waves,${tall ? "\n" : " "}and only some of the damage was yours`
         : `You got to wave ${state.wave} of ${WAVES}.${tall ? "\n" : " "}Nobody saw who did it`);
       sub.y = -h / 2 + (tall ? 66 : 62);
@@ -320,14 +372,21 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         box.addChild(hat, what, detail, who);
       });
       const again = button("Again!", 0x8e44ec, onAgain);
-      again.y = h / 2 - 8;
-      box.addChild(again);
+      again.position.set(-85, h / 2 - 8);
+      const menu = button("Menu", 0x4d6fd0, onMenu);
+      menu.position.set(85, h / 2 - 8);
+      box.addChild(again, menu);
       show(box, cell * columns + (tall ? 20 : 40), h + 80);
     }),
     hidePanel() {
       bookOpen = false;
       build = null;
       show(null, 0, 0);
+    },
+    /** Another land: everything's dark for a moment. */
+    curtain() {
+      curtainAge = 0;
+      landAge = 0;
     },
     banner(text: string, color = 0xffffff) {
       banner.text = text;
@@ -369,6 +428,10 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         panel.scale.set(fit);
       }
 
+      curtainAge += dt;
+      curtain.clear();
+      if (curtainAge < 0.9) { curtain.rect(0, 0, width, height).fill({ color: INK, alpha: Math.min(1, (0.9 - curtainAge) * 2) }); }
+
       bars.clear();
       for (let i = floats.length - 1; i >= 0; i--) {
         const float = floats[i];
@@ -386,6 +449,12 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       for (const name of names.values()) { name.visible = false; }
       if (!playing) { return; }
 
+      for (const orb of state.orbs.values()) {
+        const spot = toScreen(orb.x, 0.7 + Math.sin(performance.now() / 260 + orb.x) * 0.12, orb.y);
+        if (!spot) { continue; }
+        bars.circle(spot.x, spot.y, 19).fill({ color: INK, alpha: 0.8 }).stroke({ color: ELEMENT_COLORS[orb.element], width: 3 });
+        sign(bars, orb.element, spot.x, spot.y, 1);
+      }
       for (const [id, player] of state.players) {
         const at = place(id);
         const spot = at && toScreen(at.x, at.y + 2.35, at.z);
@@ -399,9 +468,10 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       }
       for (const [id, monster] of state.monsters) {
         const { full } = monster;
-        const at = monster.hp < full || monster.kind === "boss" ? place(id) : null;
-        const spot = at && toScreen(at.x, at.y + HEIGHTS[monster.kind as MonsterKind] + (monster.kind === "boss" ? 0.6 : 0.35), at.z);
-        if (spot) { bar(bars, spot.x, spot.y, monster.kind === "boss" ? 150 : 44, monster.kind === "boss" ? 16 : 9, monster.hp / full, monster.shield > 0 ? ELEMENT_COLORS.s : 0xff6b2c); }
+        const boss = monster.kind === "boss" || monster.kind === "archmage";
+        const at = monster.hp < full || boss ? place(id) : null;
+        const spot = at && toScreen(at.x, at.y + HEIGHTS[monster.kind as MonsterKind] + (boss ? 0.6 : 0.35), at.z);
+        if (spot) { bar(bars, spot.x, spot.y, boss ? 150 : 44, boss ? 16 : 9, monster.hp / full, monster.shield > 0 ? ELEMENT_COLORS.s : 0xff6b2c); }
       }
 
       for (const [id, ally] of state.allies) {
@@ -413,19 +483,28 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
 
       const me = state.players.get(selfId);
       waves = me?.waves ?? 0;
+      known = me?.known ?? "";
+      pouch = me?.pouch ?? "";
+      const land = BIOMES[state.biome as Element] ?? null;
+      const next = BIOMES[state.next as Element] ?? null;
+      campaign = land !== null;
+      landAge += dt;
       edges.scale.set(ui);
       edges.position.set(left, top);
       lines.clear();
       wave.position.set(w / 2, 26);
-      const waveText = `${state.wave === WAVES ? "Final wave" : `Wave ${state.wave} of ${WAVES}`}: ${THEMES[state.theme].title}`;
+      const waveText = land ? `Land ${state.wave} of ${ELEMENTS.length}: ${land.name}` : `${state.wave === WAVES ? "Final wave" : `Wave ${state.wave} of ${WAVES}`}: ${THEMES[state.theme].title}`;
       wave.text = waveText;
       note.position.set(w / 2, 54);
-      note.text = state.phase === "break" ? `starts in ${state.countdown}` : `${state.left} monster${state.left === 1 ? "" : "s"} left`;
+      const facing = land && [...state.monsters.values()].some(({ kind }) => kind === "archmage");
+      note.text = land ? (state.phase === "break" ? (next ? `off to ${next.name} in ${state.countdown}` : `home in ${state.countdown}`)
+        : facing ? `Beat ${land.boss.name}!` : state.left === 0 ? "Somebody is coming…" : `${state.left} guard${state.left === 1 ? "" : "s"} left`) : state.phase === "break" ? `starts in ${state.countdown}` : `${state.left} monster${state.left === 1 ? "" : "s"} left`;
       potLabel.position.set(w / 2, 80);
+      potLabel.text = land ? "Brew: every knock-out takes some" : "Cauldron";
       bar(lines, w / 2, 100, 300, 20, state.cauldron / CAULDRON_HP, state.cauldron > 100 ? 0x5dff8f : 0xff6b2c);
 
-      hint.visible = state.phase === "break";
-      hint.text = `Next: ${THEMES[state.theme].title}\n${THEMES[state.theme].hint}`;
+      hint.visible = land ? bannerAge > 2.2 && (state.phase === "break" ? next !== null : landAge < 10) : state.phase === "break";
+      hint.text = land ? (state.phase === "break" && next ? `Next: ${next.name}\n${next.hint}` : `Beat the guards, open the chests\n${land.hint}`) : `Next: ${THEMES[state.theme].title}\n${THEMES[state.theme].hint}`;
       // clear of the combo helper on phones: under it upright, beside it sideways
       const sideways = touch && mixY === h - 63;
       hint.position.set(w / 2, touch && !sideways ? 292 : 145);
@@ -452,6 +531,29 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         lines.circle(ax, ay, 23 * beat).fill(0xff3b2c).stroke({ color: INK, width: 4 });
         alarm.position.set(ax, ay);
       });
+
+      // the way to the nearest guard and the nearest chest, when they're off the screen
+      const at = land && place(selfId);
+      if (at && state.phase === "wave") {
+        const nearest = <T extends { x: number; y: number }>(all: T[]) => all.sort((a, b) => Math.hypot(a.x - at.x, a.y - at.z) - Math.hypot(b.x - at.x, b.y - at.z))[0];
+        const point = (to: { x: number; y: number } | undefined, color: number, chest: boolean) => {
+          const spot = to && toScreen(to.x, 0.5, to.y);
+          if (!spot) { return; }
+          const [dx, dy] = [(spot.x - left) / ui - w / 2, (spot.y - top) / ui - h / 2];
+          const inside = Math.min((w / 2 - 40) / Math.abs(dx), (h / 2 - (dy < 0 ? 150 : 130)) / Math.abs(dy));
+          if (Math.abs(dx) < w / 2 - 20 && Math.abs(dy) < h / 2 - 20) { return; }
+          const [ax, ay] = [w / 2 + dx * inside, h / 2 + dy * inside];
+          const turn = Math.atan2(dy, dx);
+          const tip = (far: number, off: number) => [ax + Math.cos(turn + off) * far, ay + Math.sin(turn + off) * far];
+          lines.poly([...tip(33, 0), ...tip(19, 0.8), ...tip(19, -0.8)]).fill(color).stroke({ color: INK, width: 4, join: "round" });
+          lines.circle(ax, ay, 18).fill(color).stroke({ color: INK, width: 4 });
+          if (chest) { lines.roundRect(ax - 9, ay - 7, 18, 14, 3).fill(0x9a5a34).stroke({ color: INK, width: 2.5 }).rect(ax - 2, ay - 3, 4, 5).fill(0xffc933); } else {
+            lines.circle(ax - 6, ay - 1, 3.5).circle(ax + 6, ay - 1, 3.5).fill(INK);
+          }
+        };
+        point(nearest([...state.props.values()].filter(({ kind }) => kind === "chest")), 0xffc933, true);
+        point(nearest([...state.monsters.values()]), 0xff6b2c, false);
+      }
 
       if (me) {
         const middle = touch ? w / 2 : 130;
@@ -493,10 +595,12 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         const kx = w - 118;
         const ky = h - 31 - (ELEMENTS.length - 1 - i) * 27;
         const element = ELEMENTS[i];
-        const open = isUnlocked(element, waves);
+        const loose = pouch.split(element).length - 1;
+        const open = known.includes(element) || loose > 0;
         const left = ELEMENT_RULES[element].waves - waves;
-        key.text = `${ELEMENT_RULES[element].key}  ${open ? ELEMENT_RULES[element].name : `in ${left} wave${left === 1 ? "" : "s"}`}`;
-        key.alpha = open ? 1 : 0.6;
+        key.style.fill = loose > 0 ? 0xffc933 : CREAM;
+        key.text = campaign ? `${ELEMENT_RULES[element].key}  ${ELEMENT_RULES[element].name}${loose > 0 ? ` x${loose}` : ""}` : `${ELEMENT_RULES[element].key}  ${open ? ELEMENT_RULES[element].name : `in ${left} wave${left === 1 ? "" : "s"}`}`;
+        key.alpha = open ? 1 : campaign ? 0.45 : 0.6;
         sign(lines, element, kx - 18, ky, open ? 0.9 : 0.6);
         key.anchor.set(0, 0.5);
         key.position.set(kx, ky);
@@ -559,7 +663,8 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         shown = mix + grand;
         spellName.text = grand ? `${GRANDS[grand].name}!` : mix ? nameOf(mix) : "";
         spellName.style.fill = grand ? 0xffc933 : 0xffffff;
-        spellText.text = grand ? GRANDS[grand].does : mix ? describe(mix) : "";
+        const bite = biteOf(mix, me?.start ?? "");
+        spellText.text = grand ? GRANDS[grand].does : mix ? [describe(mix), bite > 0 && `${bite} more to monsters`].filter(Boolean).join(", ") : "";
       }
       // on a phone held sideways, between the thumb buttons
       const room = touch && mixY === h - 63 ? w - 500 : w - 24;

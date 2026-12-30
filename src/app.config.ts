@@ -26,7 +26,8 @@ const server = defineServer({
    * Define your room handlers:
    */
   rooms: {
-    my_room: defineRoom(MyRoom),
+    my_room: defineRoom(MyRoom, { campaign: false }),
+    campaign: defineRoom(MyRoom, { campaign: true }),
   },
 
   /**

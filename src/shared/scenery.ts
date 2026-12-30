@@ -3,7 +3,7 @@ import type { BurstKind } from "./constants.js";
 /** Something round that's in the way. A hole only stops those who walk: whoever is flung over it falls in. */
 export interface Solid { x: number; y: number; r: number; hole?: boolean; }
 
-export type PropKind = "treeA" | "treeB" | "rockA" | "rockB" | "stump" | "mushroom" | "barrel" | "pillar" | "wall" | "hut" | "boulder" | "hole";
+export type PropKind = "treeA" | "treeB" | "rockA" | "rockB" | "stump" | "mushroom" | "barrel" | "pillar" | "wall" | "hut" | "boulder" | "hole" | "landmark" | "chest";
 interface PropRule {
   r: number; hp: number;
   /** What it does to whoever is around when it breaks. */
@@ -27,6 +27,9 @@ export const PROPS: Record<PropKind, PropRule> = {
   boulder: { r: 0.7, hp: 30, breaks: "rubble" },
   /** Torn by Void, until it closes. */
   hole: { r: 1.3, hp: 255 },
+  /** Only in the campaign: what each land is known for, and what opens at a touch or a hit. */
+  landmark: { r: 0.8, hp: 50, breaks: "rubble" },
+  chest: { r: 0.6, hp: 1 },
 };
 export const BOULDER_SECONDS = 10;
 /** More of them make the oldest crumble. */

@@ -28,7 +28,7 @@ export const BREAK_SECONDS = 8;
 /** Health the cauldron gets back after a wave. */
 export const CAULDRON_MEND = 40;
 
-export type MonsterKind = "bogling" | "shellback" | "popper" | "spitter" | "boss";
+export type MonsterKind = "bogling" | "shellback" | "popper" | "spitter" | "boss" | "archmage";
 export interface MonsterStats {
   hp: number; speed: number; damage: number; radius: number;
   /** Share of a push that moves it. */
@@ -47,9 +47,12 @@ export const MONSTERS: Record<MonsterKind, MonsterStats> = {
   popper: { hp: 20, speed: 3.9, damage: 0, radius: 0.45, push: 1, reach: 0.6, windup: 0.9, rest: 1, sight: 5 },
   spitter: { hp: 40, speed: 2.6, damage: 0, radius: 0.5, push: 1, reach: 6, windup: 0.7, rest: 2.4, sight: 9 },
   boss: { hp: 700, speed: 1.7, damage: 25, radius: 1.6, push: 0.25, reach: 1.4, windup: 1, rest: 1.8, sight: 4 },
+  /** The wizard of a land, in the campaign. The spells do the damage: see src/shared/biomes.ts. */
+  archmage: { hp: 800, speed: 3, damage: 0, radius: 0.75, push: 0.35, reach: 6.5, windup: 1.1, rest: 1.5, sight: 60 },
 };
 /** More health for the boss with every player after the first. */
 export const BOSS_HP_EACH = 300;
+export const ARCHMAGE_HP_EACH = 450;
 export const SLAM_RADIUS = 4;
 /** The boss jumps at a wizard this often, and hangs in the air this long. */
 export const LEAP_EVERY = 9;
@@ -60,7 +63,7 @@ export const GOO_SECONDS = 1.1;
 /** Everything that hits a circle without being a spell somebody aimed. Negative damage heals. */
 export type BurstKind = "popper" | "goo" | "shards" | "souls" | "bang" | "flames" | "garden"
   | "meteor" | "whirl" | "frostbite" | "deepfreeze" | "gnaw" | "crush" | "drop" | "dawn"
-  | "timber" | "rubble" | "spores" | "egg" | "snowball" | "trick" | "stomp";
+  | "thunder" | "timber" | "rubble" | "spores" | "egg" | "snowball" | "trick" | "stomp";
 export const BURSTS: Record<BurstKind, { radius: number; wizard: number; monster: number; cauldron: number; push: number; slow?: number }> = {
   popper: { radius: 2.6, wizard: 20, monster: 40, cauldron: 15, push: 4 },
   goo: { radius: 1.5, wizard: 10, monster: 0, cauldron: 6, push: 0 },
@@ -82,6 +85,8 @@ export const BURSTS: Record<BurstKind, { radius: number; wizard: number; monster
   crush: { radius: 2.8, wizard: 20, monster: 45, cauldron: 0, push: 5 },
   drop: { radius: 4.2, wizard: 10, monster: 35, cauldron: 0, push: 0 },
   dawn: { radius: 5, wizard: -50, monster: -50, cauldron: 0, push: 0 },
+  /** The weather on Rumble Ridge. */
+  thunder: { radius: 1.8, wizard: 12, monster: 24, cauldron: 0, push: 1 },
   // scenery that breaks, see src/shared/scenery.ts
   timber: { radius: 1.8, wizard: 12, monster: 35, cauldron: 0, push: 2 },
   rubble: { radius: 2.2, wizard: 4, monster: 15, cauldron: 0, push: 2 },

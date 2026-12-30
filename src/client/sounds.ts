@@ -3,6 +3,7 @@ import type { GrandEvent, ZapEvent } from "../rooms/grands.js";
 import { isSummon } from "../shared/allies.js";
 import { isWooden } from "./scenery.js";
 import type { BoomEvent, BreakEvent, CastEvent, ShotEvent, ThreatEvent } from "../rooms/MyRoom.js";
+import type { MonsterKind } from "../shared/constants.js";
 import { GRANDS } from "../shared/grands.js";
 import { ELEMENTS, ELEMENT_RULES, FANS, JET_LENGTH, fromCaster, solve, type Shape } from "../shared/spells.js";
 import { device } from "./device.js";
@@ -13,6 +14,9 @@ import baked from "./sounds.json";
  * The ears are our wizard's. Sounds are baked by scripts/sound/bake.py, which also decides how loud they are.
  */
 export type SoundName = keyof typeof baked.variants;
+/** What a monster says, and its last word. A wizard sounds like one. */
+export const voiceOf = (kind: MonsterKind): SoundName => (kind === "archmage" ? "roar" : `say_${kind}`);
+export const lastWordOf = (kind: MonsterKind): SoundName => (kind === "archmage" ? "die_boss" : `die_${kind}`);
 export type LoopName = keyof typeof baked.loops;
 interface Spot { x: number; z: number; }
 interface Options {
@@ -38,7 +42,7 @@ const MUTED = "muted";
 const BOOMS: Record<BoomEvent["kind"], SoundName | null> = {
   popper: "popper", goo: "goo", shards: "shards", souls: "souls", bang: "bang", flames: null, garden: null, meteor: "meteor", whirl: "whirl",
   frostbite: null, deepfreeze: "deepfreeze", gnaw: null, crush: "crush", drop: "drop", dawn: "dawn", bonk: "bonk", bounce: "bounce",
-  timber: "drop", rubble: null, spores: "bounce", egg: "boom_f", snowball: "shards", trick: "hit", stomp: "slam",
+  timber: "drop", thunder: "zap", rubble: null, spores: "bounce", egg: "boom_f", snowball: "shards", trick: "hit", stomp: "slam",
 };
 /** Those that would drown the rest at their usual loudness. */
 const QUIET: Partial<Record<BoomEvent["kind"], number>> = { timber: 0.6, egg: 0.4, snowball: 0.35, stomp: 0.45, spores: 0.7 };
@@ -236,7 +240,7 @@ export function createSounds(button: HTMLButtonElement) {
       if (name) { play(name, { x, z: y }, { gain: QUIET[kind] ?? 1 }); }
     },
     broken({ kind, x, y }: BreakEvent) {
-      play(isWooden(kind) ? "break_wood" : "break_stone", { x, z: y }, { gain: kind === "boulder" ? 0.6 : 1, rate: kind === "hut" ? 0.75 : 1 });
+      play(isWooden(kind) || kind === "chest" ? "break_wood" : "break_stone", { x, z: y }, { gain: kind === "boulder" ? 0.6 : 1, rate: kind === "hut" ? 0.75 : 1 });
     },
     /** What a summoned friend does. */
     act({ kind, x, y, seconds }: ActEvent, from: Spot) {
@@ -257,6 +261,7 @@ export function createSounds(button: HTMLButtonElement) {
       if (kind === "leap") { play("leap", from, { to, seconds }); }
       if (kind === "goo") { play("say_spitter", from, { to, seconds }); }
       if (kind === "lava") { play("throw", from, { to, seconds, rate: 0.7 }); }
+      if (kind === "spell") { play("charge", from, { rate: 0.7, gain: 1.4 }); }
       if (kind === "meteor") { play("fall", { x: x + 6, z: y }, { to, seconds }); }
     },
     shoot(event: ShotEvent) {

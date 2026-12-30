@@ -1,5 +1,5 @@
 import { Container3D } from "@pixi/3d";
-import { SELF_RADIUS, place } from "../shared/spells.js";
+import { ELEMENTS, SELF_RADIUS, place } from "../shared/spells.js";
 import { createWizard } from "./actors.js";
 import { createEffects } from "./effects.js";
 import type { GameScene } from "./scene.js";
@@ -26,6 +26,13 @@ export function warmUp({ app, view }: GameScene) {
   scenery.add("hole", "hole", -2, 4, 1, 0, 1, true);
   scenery.add("rock", "rockA", 0, 6, 1, 0, 1, true);
   scenery.broken({ id: "rock", kind: "rockA", x: 0, y: 6, turn: 0, angle: 0 }, effects);
+  // what only the campaign has
+  for (const [i, element] of ELEMENTS.entries()) {
+    scenery.enter(element);
+    scenery.add(element, "landmark", i - 5, 7, 0.8, 0, 1, true);
+  }
+  scenery.add("chest", "chest", 3, 6, 0.6, 0, 1, true);
+  scenery.enter("");
   scenery.update(0.01, effects);
   effects.update(0.1, () => null);
   app.render();

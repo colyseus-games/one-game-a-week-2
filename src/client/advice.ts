@@ -1,15 +1,16 @@
 import { DECOY_RANGE, ISLAND_R, MONSTERS, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
 import { GRANDS, GRAND_KINDS, grandsFor, type GrandKind } from "../shared/grands.js";
-import { AIM_RANGE, ELEMENTS, MAX_MIX, ZAP_DAMAGE, fromCaster, isUnlocked, place, solve, touches, type Spell } from "../shared/spells.js";
+import { AIM_RANGE, ELEMENTS, MAX_MIX, ZAP_DAMAGE, canMix, fromCaster, place, solve, touches, type Spell } from "../shared/spells.js";
 
 interface Wizard { x: number; y: number; hp: number; shield: number; }
 interface Foe { kind: MonsterKind; x: number; y: number; hp: number; shield: number; slowed: boolean; }
-/** `down` is how many wizards are knocked out, `grand` whether our grand magic is ready, and `waves` says which elements we have: all by default. */
-export interface Situation { me: Wizard; friends: Wizard[]; monsters: Foe[]; down?: number; grand?: boolean; waves?: number; }
+/** `down` is how many wizards are knocked out, `grand` whether our grand magic is ready. `known` are the elements we have, all by default, and `pouch` the loose ones. */
+export interface Situation { me: Wizard; friends: Wizard[]; monsters: Foe[]; down?: number; grand?: boolean; known?: string; pouch?: string; }
 
 /** The mix each card shows, or null for a card with nothing to say. */
 export type Cards = (string | null)[];
 export const CARDS = 3;
+const ALL = ELEMENTS.join("");
 const NONE: Cards = Array(CARDS).fill(null);
 
 const extend = (from: string, first: number): string[] =>
@@ -90,7 +91,7 @@ function worth(spell: Spell, to: { x: number; y: number }, { me, friends }: Situ
 export function advise(held: string, before: Cards, now: Situation, grand: GrandKind | null = null): Cards {
   const cards = held ? before.map((mix) => (mix && missing(mix, held) !== null ? mix : null)) : [...NONE];
   if (grand && held.length < MAX_MIX) {
-    const mixes = [grand, ...grandsFor(now.waves ?? Infinity)].map((kind) => GRANDS[kind].mix).filter((mix) => missing(mix, held) !== null);
+    const mixes = [grand, ...grandsFor(now.known ?? ALL, now.pouch)].map((kind) => GRANDS[kind].mix).filter((mix) => missing(mix, held) !== null);
     const free = cards.lastIndexOf(null);
     if (mixes.length > 0 && free >= 0 && !mixes.some((mix) => cards.includes(mix))) { cards[free] = mixes[0]; }
   }
@@ -102,7 +103,7 @@ export function advise(held: string, before: Cards, now: Situation, grand: Grand
   const kinds = (mix: string) => [[...new Set(missing(mix, held))].join(""), ...(held ? [] : [solve(mix).shape])];
   const grands = GRAND_KINDS.map((kind) => GRANDS[kind].mix);
   const taken = new Set(cards.filter((mix) => mix !== null && !(grand && grands.includes(mix))).flatMap(kinds));
-  const ranked = MIXES.filter(({ mix }) => mix.length > held.length && isUnlocked(mix, now.waves ?? Infinity) && missing(mix, held) !== null).map(({ mix, spell }) => {
+  const ranked = MIXES.filter(({ mix }) => mix.length > held.length && canMix(mix, now.known ?? ALL, now.pouch) && missing(mix, held) !== null).map(({ mix, spell }) => {
     let good = Math.max(...aims.map((to) => worth(spell, to, now, foes, weight)));
     if (good > 0) { good *= 0.95 ** (mix.length + new Set(mix).size) * (before.includes(mix) ? 1.3 : 1); }
     return { mix, good };
@@ -126,10 +127,11 @@ export function createAdviser() {
   let wait = 0;
   let turns = 0;
   /** The grand spell to show: the one that brings people back when it's needed, or the next every few seconds. */
-  const feature = ({ grand, down, me, waves = Infinity }: Situation): GrandKind | null => {
+  const feature = ({ grand, down, me, known = ALL, pouch }: Situation): GrandKind | null => {
     if (!grand) { return null; }
-    const others = grandsFor(waves).filter((kind) => kind !== "dawn");
-    return down > 0 || me.hp <= 40 ? "dawn" : others[Math.floor(turns / 4) % others.length];
+    const mine = grandsFor(known, pouch);
+    const others = mine.filter((kind) => kind !== "dawn");
+    return mine.includes("dawn") && (down > 0 || me.hp <= 40) ? "dawn" : others[Math.floor(turns / 4) % others.length] ?? null;
   };
   const refresh = (held: string, now: Situation) => { cards = advise(held, cards, now, feature(now)); };
   return (dt: number, held: string, look: () => Situation): Cards => {

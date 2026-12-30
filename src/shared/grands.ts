@@ -1,5 +1,5 @@
 import { ALLIES, type AllyKind } from "./allies.js";
-import { ELEMENTS, isUnlocked, place, type Placed } from "./spells.js";
+import { ELEMENTS, canMix, place, type Placed } from "./spells.js";
 
 /**
  * Grand spells are made by hand, one for each of these mixes. They replace what the mix does by the rules, while the
@@ -38,7 +38,7 @@ export const GRAND_KINDS = Object.keys(TABLE) as GrandKind[];
 /** Seconds until a wizard can cast another one. */
 export const GRAND_COOLDOWN = 12;
 /** The ones someone has the elements for. */
-export const grandsFor = (waves: number) => GRAND_KINDS.filter((kind) => isUnlocked(GRANDS[kind].mix, waves));
+export const grandsFor = (known: string, pouch = "") => GRAND_KINDS.filter((kind) => canMix(GRANDS[kind].mix, known, pouch));
 export const BEAM_HALF = 0.9;
 
 const sorted = (mix: string) => [...mix].sort((a, b) => ELEMENTS.indexOf(a as any) - ELEMENTS.indexOf(b as any)).join("");

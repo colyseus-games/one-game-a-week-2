@@ -5,6 +5,9 @@
 **Goal:** 1 to 4 wizards protect a cauldron on a floating swamp island through 5 waves of monsters. A run lasts 5 to 8
 minutes. Survive wave 5 and everyone wins; if the cauldron breaks, everyone loses.
 
+**Two ways to play**, two buttons on the menu: Play is the cauldron's defence, which most of this page is about, and
+Campaign is a journey through ten lands (below). They're rooms of their own, `my_room` and `campaign`, with the same code.
+
 **Core rule:** every spell affects everyone it touches: monsters, friends and you. Only the cauldron is immune to spells,
 so Life doesn't mend it either. Jets, cones and scythes start at the caster and leave them out.
 
@@ -26,8 +29,8 @@ element is one more row there, plus a sign in `src/client/hud.ts`. Code is only 
 | Void, after 12 waves | 5 damage and 2.5 m of pull toward the middle, or toward the caster. On yourself you blink that far instead |
 
 **Unlocks:** the last three elements are locked at first. Every wave a player survives counts, over all their runs, won or
-lost, and is saved for them (`waves` in `src/storage.ts`). The price is `waves` in `RULES`. The server refuses mixes with
-elements a player doesn't have.
+lost, and is saved for them (`waves` in `src/storage.ts`). The price is `waves` in `RULES`. Beating an element's wizard in the
+campaign unlocks it here too (`mastered` in the same place). The server refuses mixes with elements a player doesn't have.
 
 A decoy stands in the middle of what the spell covers. Monsters within 7 m go for it before any wizard, and it pops when
 hit. A wizard has one at a time. A spell's own shield comes after its damage, so it never blocks itself.
@@ -178,6 +181,46 @@ while the island still fills the screen.
 **Loading:** ingredients hop into a worried cauldron, which colors its brew and swells as the game loads. Once everything
 is in, it holds its breath, explodes with an "OOPS!", and the blast opens up onto the menu. It's HTML and CSS in `index.html`,
 so it shows at once and keeps moving while shaders compile; `src/client/loading.ts` tells it how far things are.
+
+## Campaign
+
+1 to 4 wizards travel through ten lands, one for every element. Rules in `src/rooms/campaign.ts`, lands in `src/shared/biomes.ts`.
+
+- **Start:** everyone picks one element, out of those they have: the first seven, and what they've unlocked. They can mix it as
+  often as they like. It's on their side: each copy hits monsters for at least 10, and it never heals or shields them. So
+  every start can win a fight
+- **Loose elements:** other elements lie around as bubbles. Each is good for one copy in one spell, and gone after the cast. A
+  pouch holds 9. Chests hold 4 plus one per player, and open at a touch or a hit: one in each of the four camps, two unguarded at the ends
+  of docks. Beaten guards drop one 55% of the time, mostly the land's own. Only elements somebody still needs turn up. With
+  nothing to need, a chest has a wild star
+- **A land** is the same island with its own colors, scenery, landmark, guards and weather (meteors, geysers, ice, gardens,
+  catapults, souls, fog, lightning, boulders, holes). Four camps of guards stay home until a wizard comes within 7.5 m. Once
+  they're all beaten, the land's wizard appears
+- **The wizard** (`archmage`) casts four mixes of the land's element in turn, by the same rules as everyone: they hit guards
+  too. A red shape shows each 1.1 s ahead. 800 health, 40 more per land and 450 per extra player. They blink every 8 s, call for guards at two
+  thirds and one third, shake off freezing after 1.5 s, and come back 60 health poorer when they're pushed off the island
+- **The prize:** when the wizard falls, everyone there has the element for good, saved, in both modes. After 10 s they
+  travel on to the next land that somebody still needs, those whose element everyone can already cast last. A new journey goes on
+  where the last one ended. Those who've beaten all ten get all ten again
+- **The cauldron** comes along as everyone's lives: a knock-out costs 60 brew alone, 40 for two, 24 for four, out of 300. It fills up in every land,
+  and warms whoever stands within 4 m until the wizard comes. Without brew the land is lost, and Again! tries the same one
+- **Arrows** at the edge of the screen point to the nearest guard and the nearest chest
+
+| Element | Land | Wizard |
+|---|---|---|
+| Fire | Cinder Slopes | Burnt Beard |
+| Water | Puddle Bay | Soggy Merle |
+| Frost | Chillybottom | Old Frostbottom |
+| Life | Overgrown Garden | Granny Overgrow |
+| Shield | Fort Nope | Sir Nope-a-Lot |
+| Death | Gloomy Graves | Mort the Tired |
+| Illusion | Maybe Meadow | Maybe Maeve |
+| Storm | Rumble Ridge | Static Steph |
+| Earth | Boulder Barrens | Gravel Greta |
+| Void | Edge of Nothing | Professor Nothing |
+
+A new element needs a row in `BIOMES` and a landmark in `src/client/landmarks.ts`. `node scripts/lands/shoot.mjs f w` draws lands
+with their wizards into `.smoke/lands.png`.
 
 **Later, if people ask:** PvP and team lobbies, perks between waves, parkour
 islands, levelling up. Music isn't in yet either.

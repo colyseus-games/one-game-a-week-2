@@ -1,10 +1,11 @@
 import { AmbientLight, Box, CylinderGeometry, DirectionalLight, Geometry3D, Mesh3D, Plane, Vector3, View3D, type Container3D } from "@pixi/3d";
 import { OutlinePass } from "@pixi/3d/extras";
 import { Application, Point } from "pixi.js";
+import type { Paint } from "../shared/biomes.js";
 import { DOCK_END, DOCK_HALF, ISLAND_R } from "../shared/constants.js";
 import { device } from "./device.js";
 import { createCauldron } from "./cauldron.js";
-import { glow, INK, makeModel, toon, type ModelName } from "./models.js";
+import { glow, INK, makeModel, paintModels, toon, type ModelName } from "./models.js";
 
 /** The island floats this far above the swamp. */
 export const SWAMP_Y = -2.6;
@@ -40,7 +41,7 @@ function lathe(profile: [radius: number, y: number][], segments: number, wobble:
 }
 
 /** A box whose outline is closed at the corners: it needs `flatShading` to look like one. */
-function box(w: number, h: number, d: number): Geometry3D {
+export function box(w: number, h: number, d: number): Geometry3D {
   const corners = Array.from({ length: 8 }, (_, i) => [i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1]);
   return new Geometry3D({
     positions: new Float32Array(corners.flatMap(([x, y, z]) => [(x * w) / 2, (y * h) / 2, (z * d) / 2])),
@@ -77,12 +78,18 @@ function buildIsland(root: Container3D) {
   const floaters: Loose[] = [];
   const add = (geometry: Geometry3D, material: any, x: number, y: number, z: number, castShadow = false) =>
     new Mesh3D({ geometry, material, position: { x, y, z }, castShadow, parent: root });
+  /** What a land of the campaign paints over. */
+  const ground: Partial<Record<keyof Paint, any[]>> = {};
+  const land = <T,>(what: keyof Paint, material: T): T => {
+    (ground[what] ??= []).push(material);
+    return material;
+  };
   const wobble = (angle: number) => 1 + 0.012 * Math.sin(angle * 9) + 0.01 * Math.sin(angle * 5 + 1);
 
   // wide enough that nobody stands on air
   const grassEdge = ISLAND_R + 0.35;
-  add(lathe([[0, 0], [grassEdge - 0.4, 0], [grassEdge - 0.08, -0.08], [grassEdge, -0.3], [grassEdge - 0.05, -0.62], [grassEdge - 0.5, -0.7]], 96, wobble), toon(0x7bc950), 0, 0, 0);
-  add(lathe([[grassEdge - 0.4, -0.55], [grassEdge - 0.7, -1.3], [grassEdge - 2.4, -2], [grassEdge - 5, -3.6]], 48, (a) => 1 + 0.03 * Math.sin(a * 11)), toon(0x9a6240), 0, 0, 0);
+  add(lathe([[0, 0], [grassEdge - 0.4, 0], [grassEdge - 0.08, -0.08], [grassEdge, -0.3], [grassEdge - 0.05, -0.62], [grassEdge - 0.5, -0.7]], 96, wobble), land("grass", toon(0x7bc950)), 0, 0, 0);
+  add(lathe([[grassEdge - 0.4, -0.55], [grassEdge - 0.7, -1.3], [grassEdge - 2.4, -2], [grassEdge - 5, -3.6]], 48, (a) => 1 + 0.03 * Math.sin(a * 11)), land("cliff", toon(0x9a6240)), 0, 0, 0);
 
   const disc = fan(28, () => 1);
   const flat = (color: number) => toon(color, { outline: false });
@@ -93,14 +100,14 @@ function buildIsland(root: Container3D) {
     return mesh;
   };
   const roll = random(77);
-  const darkGrass = flat(0x6dba46);
+  const darkGrass = land("spots", flat(0x6dba46));
   // a clearing around the cauldron, with an arm to each dock
   add(fan(240, (angle) => {
     const off = Math.abs(((angle + Math.PI / 4) % (Math.PI / 2)) - Math.PI / 4);
     const clearing = 2.9 + Math.sin(angle * 7) * 0.12;
     const arm = Math.min(ISLAND_R + 0.1, (0.95 + Math.sin(angle * 40) * 0.08) / Math.max(1e-6, Math.sin(off)));
     return Math.max(clearing, arm);
-  }), flat(0xcfa069), 0, 0.02, 0);
+  }), land("path", flat(0xcfa069)), 0, 0.02, 0);
   for (let i = 0; i < 52; i++) {
     const angle = roll() * Math.PI * 2;
     const r = 4.5 + Math.sqrt(roll()) * (ISLAND_R - 6);
@@ -128,10 +135,10 @@ function buildIsland(root: Container3D) {
   }
 
   // the swamp
-  const swamp = add(new CylinderGeometry({ radiusTop: 100, radiusBottom: 100, height: 0.1, radialSegments: 24 }), toon(0x2f6f73, { outline: false }), 0, SWAMP_Y - 0.05, 0);
+  const swamp = add(new CylinderGeometry({ radiusTop: 100, radiusBottom: 100, height: 0.1, radialSegments: 24 }), land("swamp", toon(0x2f6f73, { outline: false })), 0, SWAMP_Y - 0.05, 0);
   swamp.receiveShadow = false;
-  const murk = glow(0x27606a, { passes: {} });
-  const shine = glow(0x3f8a86, { passes: {} });
+  const murk = land("murk", glow(0x27606a, { passes: {} }));
+  const shine = land("shine", glow(0x3f8a86, { passes: {} }));
   for (let i = 0; i < 80; i++) {
     const angle = roll() * Math.PI * 2;
     const r = ISLAND_R + roll() * 20;
@@ -161,13 +168,13 @@ function buildIsland(root: Container3D) {
   }
   // islets far enough out that they never cover the game
   const mound = lathe([[0, 0.9], [1.6, 0.75], [2.4, 0.3], [2.7, -0.4]], 28, (a) => 1 + 0.05 * Math.sin(a * 4));
-  const moss = toon(0x5fae4a);
+  const moss = land("grass", toon(0x5fae4a));
   [[-27, -17], [26, -19], [-29, 12], [29, 10], [-10, -32], [11, -33]].forEach(([x, z], i) => {
     add(mound, moss, x, SWAMP_Y, z);
     prop(i % 2 ? "treeB" : "treeA", x + 0.2, SWAMP_Y + 0.8, z, i, 1.1);
     prop("mushroom", x + 1.4, SWAMP_Y + 0.6, z + 1, i * 2, 0.7);
   });
-  return { plants, floaters };
+  return { plants, floaters, ground };
 }
 
 export async function createScene() {
@@ -197,8 +204,9 @@ export function furnish(view: View3D) {
     shadow: { bounds: Box.fromCenterSize({ x: 0, y: 0, z: 0 }, SHADOWED) },
   });
   sun.lookAt({ x: 0, y: 0, z: 0 });
-  view.root.addChild(sun, new AmbientLight({ color: 0xb9a8ff, intensity: 0.95 }));
-  const loose = buildIsland(view.root);
+  const sky = new AmbientLight({ color: 0xb9a8ff, intensity: 0.95 });
+  view.root.addChild(sun, sky);
+  const { ground: land, ...loose } = buildIsland(view.root);
   const cauldron = createCauldron(view.root);
 
   const { camera } = view;
@@ -214,6 +222,15 @@ export function furnish(view: View3D) {
     view,
     ...loose,
     cauldron,
+    /** The island becomes another land. */
+    paint(paint: Paint) {
+      for (const [what, materials] of Object.entries(land)) { for (const material of materials) { material.baseColor = paint[what as keyof Paint]; } }
+      sun.color = paint.sun;
+      sky.color = paint.sky;
+      paintModels(paint);
+    },
+    /** Looks at another place at once. */
+    jump(x: number, z: number) { focus.set(x, 0, z); },
     shake(amount: number) { shake = Math.max(shake, amount); },
     /** Moves the camera toward a place on the ground. */
     update(dt: number, x: number, z: number, speed = 10) {

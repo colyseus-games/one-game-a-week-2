@@ -1,5 +1,5 @@
 import { Container, Graphics, type Application } from "pixi.js";
-import { AIM_RANGE, COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, isUnlocked } from "../shared/spells.js";
+import { AIM_RANGE, COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX } from "../shared/spells.js";
 import { device } from "./device.js";
 import { CLEAR_X, CREAM, label, sign } from "./hud.js";
 import { edgeLayout } from "./layout.js";
@@ -41,8 +41,11 @@ export function createTouch(app: Application, actions: Actions) {
   let aim: Finger | null = null;
   let playing = false;
   let able = false;
-  /** How many waves this player survived, which says what they can mix. */
-  let waves = 0;
+  /** What this player can mix: for good, and what's in their pouch. */
+  let known = "";
+  let pouch = "";
+  const counts = new Map(ELEMENTS.map((element) => [element as string, label(16, 0xffc933)]));
+  root.addChild(...counts.values());
 
   function layout() {
     const edge = edgeLayout(app.screen.width, app.screen.height, device.touch, safeArea);
@@ -54,7 +57,7 @@ export function createTouch(app: Application, actions: Actions) {
       const [angle, far] = i < 5 ? [174 + i * 25.5, 157] : i < 8 ? [180 + (i - 5) * 45, 93] : [222 + (i - 8) * 21, 221];
       const turn = (angle * Math.PI) / 180;
       return { what, x: cast.x + Math.cos(turn) * far, y: cast.y + Math.sin(turn) * far };
-    }).filter(({ what }) => what === "self" || isUnlocked(what, waves));
+    }).filter(({ what }) => what === "self" || known.includes(what) || pouch.includes(what));
     return { ...edge, cast, arc, stick: { x: 96, y: edge.h - 96 }, clear: { x: edge.w / 2 + CLEAR_X, y: edge.mixY } };
   }
 
@@ -121,8 +124,9 @@ export function createTouch(app: Application, actions: Actions) {
     },
     /** Where the cast button is being dragged, or null if it isn't. */
     aim: () => aim && offsetOf(aim),
-    update(isPlaying: boolean, canAct: boolean, mix: string, cooldown: number, survived: number) {
-      waves = survived;
+    update(isPlaying: boolean, canAct: boolean, mix: string, cooldown: number, knows: string, loose: string) {
+      known = knows;
+      pouch = loose;
       playing = isPlaying;
       able = canAct;
       if (!playing) { letGo(); }
@@ -157,6 +161,7 @@ export function createTouch(app: Application, actions: Actions) {
       castLabel.position.set(cx, cy);
       castLabel.alpha = mix ? dim : 0.6;
 
+      for (const count of counts.values()) { count.visible = false; }
       for (const { what, x, y } of arc) {
         if (what === "self") {
           g.circle(x, y, BUTTON_R).fill({ color: mix && able ? 0xff5fa2 : 0x4d3d70, alpha: mix && able ? 1 : 0.85 }).stroke({ color: INK, width: 4 });
@@ -166,6 +171,11 @@ export function createTouch(app: Application, actions: Actions) {
         }
         g.circle(x, y, BUTTON_R).fill({ color: INK, alpha: 0.75 }).stroke({ color: able && mix.length < MAX_MIX ? CREAM : 0x6a5694, width: 3 });
         sign(g, what, x, y, 1.6);
+        if (known.includes(what)) { continue; }
+        const count = counts.get(what);
+        count.visible = true;
+        count.text = `${pouch.split(what).length - 1}`;
+        count.position.set(x + 19, y + 19);
       }
       if (mix) {
         g.circle(clear.x, clear.y, 15).fill({ color: INK, alpha: 0.85 }).stroke({ color: CREAM, width: 2.5 });
