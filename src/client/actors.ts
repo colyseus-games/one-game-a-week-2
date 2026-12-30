@@ -1,9 +1,10 @@
-import { FlatMaterial, IcosahedronGeometry, Mesh3D, type Container3D, type Model3D } from "@pixi/3d";
+import { FlatMaterial, IcosahedronGeometry, Mesh3D, Quaternion, type Container3D, type Model3D } from "@pixi/3d";
+import type { AllyKind } from "../shared/allies.js";
 import { MONSTERS, SLAM_RADIUS, type MonsterKind } from "../shared/constants.js";
-import { onLand } from "../shared/movement.js";
 import type { Effects } from "./effects.js";
 import { ELEMENT_COLORS, makeModel, part, type ModelName } from "./models.js";
 import { SWAMP_Y } from "./scene.js";
+import { landed } from "./scenery.js";
 import { lookOf, spellMaterial } from "./shaders.js";
 
 const MODELS: Record<MonsterKind, ModelName> = { bogling: "bogling", shellback: "shellback", popper: "popper", spitter: "spitter", boss: "grumblestump" };
@@ -14,12 +15,27 @@ const ice = new FlatMaterial({ baseColor: 0xb8f3ff, alphaMode: "blend", alpha: 0
 const bubble = spellMaterial("shell", lookOf("s"), { fade: 0.8 });
 const warning = new FlatMaterial({ baseColor: 0xff3b2c, alphaMode: "blend", alpha: 0.35 });
 const spot = new IcosahedronGeometry({ radius: 1, detail: 3 });
+/** From this push on, a body tumbles head over heels: once for every so many meters. */
+const TUMBLES = 3;
+const SOMERSAULT = 6;
+const scratch = new Quaternion();
+
+/** A hand, a foot or a hat that swings on its own once nothing holds it. */
+interface Joint { x: number; z: number; vx: number; vz: number; }
+/** A body that has given up: it flies, bounces, and lies where it ends up. */
+interface Doll {
+  x: number; y: number; z: number; vx: number; vy: number; vz: number;
+  /** Which way it went, how far it has rolled that way, and how fast. */
+  dirX: number; dirZ: number; roll: number; spin: number;
+  age: number; still: number; swam: boolean;
+}
 
 /** Anything that walks: it squashes when it's hit, and hops when it's pushed. */
 function createActor(root: Container3D, model: Model3D, height: number, turnSpeed: number) {
   const parts = ["Body", "Hat", "HandL", "HandR", "FootL", "FootR"].map((name) => part(model, name));
   const [body, hat, handL, handR, footL, footR] = parts;
   const rest = parts.map((node) => node && { x: node.position.x, y: node.position.y, z: node.position.z });
+  const rest0 = rest[1]?.y ?? 0;
   let squash = 0;
   let squashSpeed = 0;
   let hopAge = 0;
@@ -38,6 +54,37 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
   let guard: Mesh3D = null;
   let born = 0;
   let snow = 0;
+  let hopDirX = 0;
+  let hopDirZ = 1;
+  let rolls = 0;
+  const joints: Joint[] = [1, 2, 3, 4, 5].map(() => ({ x: 0, z: 0, vx: 0, vz: 0 }));
+  /** How loose the joints are, from 0 to 1. */
+  let loose = 0;
+  let doll: Doll = null;
+  /** The last thing that hit it: where it was going, and how hard. */
+  let blow = { x: 0, z: 0, power: 0 };
+
+  /** Leaned and turned as usual, and rolled `roll` around its middle toward a direction. */
+  function pose(x: number, y: number, z: number, leanX: number, leanZ: number, roll: number, dirX: number, dirZ: number) {
+    model.quaternion.setFromEuler({ x: leanX, y: turn, z: leanZ });
+    if (roll !== 0) { model.quaternion.premultiply(scratch.setFromAxisAngle({ x: dirZ, y: 0, z: -dirX }, roll)); }
+    const middle = height * 0.42;
+    const out = Math.sin(roll) * middle;
+    model.position.set(x - dirX * out, y + middle * (1 - Math.cos(roll)), z - dirZ * out);
+  }
+  /** Limbs swing after what the body does: `pull` is how hard it's thrown about. */
+  function dangle(dt: number, pull: number) {
+    joints.forEach((joint, i) => {
+      for (let left = dt; left > 0; left -= 1 / 60) {
+        const part = Math.min(left, 1 / 60);
+        const phase = performance.now() / 90 + i * 2.1;
+        joint.vx += (Math.sin(phase) * pull * 90 - joint.x * 55 - joint.vx * 4) * part;
+        joint.vz += (Math.cos(phase * 0.8) * pull * 60 - joint.z * 55 - joint.vz * 4) * part;
+        joint.x = Math.max(-2.4, Math.min(2.4, joint.x + joint.vx * part));
+        joint.z = Math.max(-1.3, Math.min(1.3, joint.z + joint.vz * part));
+      }
+    });
+  }
 
   return {
     model, body, hat, height,
@@ -48,9 +95,90 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
       hopAge = 0;
       hopTime = 0.25 + distance * 0.07;
       hopHeight = distance * 0.28;
+      rolls = distance >= TUMBLES && height < 3 ? Math.max(1, Math.round(distance / SOMERSAULT)) : 0;
+      const far = Math.hypot(blow.x, blow.z);
+      if (far > 0) { hopDirX = blow.x / far; hopDirZ = blow.z / far; } else { rolls = 0; }
+    },
+    /** Something hit it. If it was the last thing, that's where the body goes. */
+    struck(x: number, z: number, power: number) { blow = { x, z, power }; },
+    /** Lets go of everything. */
+    collapse() {
+      const far = Math.hypot(blow.x, blow.z) || 1;
+      const angle = Math.random() * Math.PI * 2;
+      const [dirX, dirZ] = blow.power > 0 ? [blow.x / far, blow.z / far] : [Math.cos(angle), Math.sin(angle)];
+      // big ones only tip over
+      const power = Math.min(11, 2.5 + blow.power) * (height > 3 ? 0.25 : 1);
+      doll = { x: this.x, y: model.position.y, z: this.z, vx: dirX * power, vy: height > 3 ? 1 : 3 + power * 0.55, vz: dirZ * power, dirX, dirZ, roll: 0.01, spin: height > 3 ? 1.1 : 4 + power * 0.9, age: 0, still: 0, swam: false };
+      for (const joint of joints) { joint.vx = (Math.random() - 0.5) * 30; joint.vz = (Math.random() - 0.5) * 22; }
+      frost?.destroy();
+      guard?.destroy();
+      frost = guard = null;
+      model.visible = true;
+    },
+    recover() {
+      doll = null;
+      blow = { x: 0, z: 0, power: 0 };
+      hopAge = hopTime = 0;
+      born = 0.3;
+      lastX = lastZ = NaN;
+      for (const joint of joints) { joint.x = joint.z = joint.vx = joint.vz = 0; }
+    },
+    /** One step of a body that has collapsed. Returns false once it has been still for `rest` seconds, or is under water. */
+    flop(dt: number, rest: number, effects: Effects): boolean {
+      const d = doll;
+      d.age += dt;
+      const flat = Math.PI / 2;
+      for (let left = dt; left > 0; left -= 1 / 60) {
+        const part = Math.min(left, 1 / 60);
+        d.vy -= 17 * part;
+        d.x += d.vx * part;
+        d.y += d.vy * part;
+        d.z += d.vz * part;
+        d.roll += d.spin * part;
+        // lying down, it's only half as thick as it was wide
+        const ground = -height * 0.22 * Math.abs(Math.sin(d.roll));
+        if (d.y > ground || !landed(d.x, d.z) || d.y < ground - 0.8) { continue; }
+        d.y = ground;
+        if (d.vy < -2.2) {
+          effects.burst(0xcfa069, d.x, d.z, height > 3 ? 24 : 5, height > 3 ? 6 : 2.5, height > 3 ? 0.45 : 0.16, 0.15);
+          squashSpeed -= Math.min(8, -d.vy);
+          for (const joint of joints) { joint.vx += (Math.random() - 0.5) * 18; joint.vz += (Math.random() - 0.5) * 14; }
+          d.vy *= -0.38;
+        } else { d.vy = 0; }
+        d.vx *= 1 - 5 * part;
+        d.vz *= 1 - 5 * part;
+        // it settles on its front or on its back, whichever is nearer
+        const lying = (Math.round((d.roll - flat) / Math.PI) * Math.PI) + flat;
+        const slow = Math.hypot(d.vx, d.vz);
+        if (slow < 4) { d.spin += ((lying - d.roll) * 50 - d.spin * 9) * part; } else { d.spin += (slow * 1.6 - d.spin) * 4 * part; }
+        d.still = slow < 0.6 && Math.abs(lying - d.roll) < 0.15 ? d.still + part : 0;
+      }
+      for (let left = dt; left > 0; left -= 1 / 60) {
+        const part = Math.min(left, 1 / 60);
+        squashSpeed += (-squash * 260 - squashSpeed * 14) * part;
+        squash = Math.max(-0.5, Math.min(0.5, squash + squashSpeed * part));
+      }
+      this.x = d.x;
+      this.z = d.z;
+      pose(d.x, d.y, d.z, 0, 0, d.roll, d.dirX, d.dirZ);
+      model.scale.set(1 - squash * 0.6, 1 + squash, 1 - squash * 0.6);
+      loose = 1;
+      dangle(dt, Math.min(1, Math.hypot(d.vx, d.vy, d.vz) / 9));
+      [handL, handR, footL, footR].forEach((node, i) => node?.rotation.set(joints[i].x - (i < 2 ? 0.9 : 0), 0, joints[i].z));
+      if (hat) {
+        hat.rotation.set(joints[4].x * 0.25, 0, joints[4].z * 0.4);
+        hat.position.y = rest0 + Math.min(1, d.age * 3) * height * 0.06;
+      }
+      if (d.y < SWAMP_Y && !d.swam) {
+        d.swam = true;
+        effects.splash(d.x, d.z);
+      }
+      model.visible = d.y > SWAMP_Y - height;
+      return model.visible && d.still < rest;
     },
     /** One long jump, `up` meters high. */
     leap(seconds: number, up: number) {
+      rolls = 0;
       hopAge = 0;
       hopTime = seconds;
       hopHeight = up;
@@ -90,19 +218,24 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
       const bob = Math.abs(Math.cos(stride)) * 0.09 * walking * height * 0.6;
       const idle = Math.sin(performance.now() / 420 + seed) * 0.012 * (frozen ? 0 : 1);
       const flat = squash + idle - windup * 0.12;
-      model.position.set(x, hop + bob + this.y, z);
       model.scale.set((1 - flat * 0.6) * born, (1 + flat) * born, (1 - flat * 0.6) * born);
       // tumbling through the air, leaning into the walk, rearing back before a hit
-      model.rotation.set(airborne ? Math.sin(t * Math.PI) * -0.7 : walking * 0.08 - windup * 0.25, turn, step * 0.06 * walking);
+      const tumbling = airborne && rolls > 0;
+      pose(x, hop + bob + this.y, z, tumbling ? 0 : airborne ? Math.sin(t * Math.PI) * -0.7 : walking * 0.08 - windup * 0.25, step * 0.06 * walking,
+        tumbling ? rolls * Math.PI * 2 * t * (2 - t) : 0, hopDirX, hopDirZ);
+      loose += ((tumbling ? 1 : 0) - loose) * (1 - Math.exp(-(tumbling ? 20 : 5) * dt));
+      if (loose > 0.01) { dangle(dt, tumbling ? 1 : 0); }
+      const swing = (i: number) => joints[i].x * loose;
 
       cast = Math.max(0, cast - dt * 4);
       const jab = Math.sin(cast * Math.PI);
       raised += ((channeling ? 1 : 0) - raised) * (1 - Math.exp(-28 * dt));
-      const lift = airborne ? 2.4 : raised * 1.7;
-      handL?.rotation.set(-step * 0.7 * walking - jab * 1.4 - lift - windup * 1.8, 0, 0);
-      handR?.rotation.set(step * 0.7 * walking - jab * 1.4 - lift - windup * 1.8, 0, 0);
-      footL?.rotation.set(step * 0.9 * walking, 0, 0);
-      footR?.rotation.set(-step * 0.9 * walking, 0, 0);
+      const lift = tumbling ? 0.8 : airborne ? 2.4 : raised * 1.7;
+      handL?.rotation.set(-step * 0.7 * walking - jab * 1.4 - lift - windup * 1.8 + swing(0), 0, joints[0].z * loose);
+      handR?.rotation.set(step * 0.7 * walking - jab * 1.4 - lift - windup * 1.8 + swing(1), 0, joints[1].z * loose);
+      footL?.rotation.set(step * 0.9 * walking + swing(2), 0, joints[2].z * loose);
+      footR?.rotation.set(-step * 0.9 * walking + swing(3), 0, joints[3].z * loose);
+      hat?.rotation.set(0, 0, joints[4].z * loose * 0.3);
       if (hat) { hat.position.y = rest[1].y + (airborne ? Math.sin(t * Math.PI) * 0.22 * height : 0) - squash * 0.1; }
 
       if (frozen && !frost) { frost = new Mesh3D({ geometry: block, material: ice, castShadow: false, parent: root }); }
@@ -143,67 +276,109 @@ function createActor(root: Container3D, model: Model3D, height: number, turnSpee
 
 export function createWizard(root: Container3D, robe: number) {
   const actor = createActor(root, makeModel("wizard", root, robe), 1.8, 18);
-  const [body, , ...limbs] = actor.parts;
-  let out = 0; // seconds since they were knocked out
-  let swimming = false;
+  let out = false;
 
   return Object.assign(actor, {
     updateWizard(dt: number, x: number, z: number, aim: number, alive: boolean, frozen: boolean, slowed: boolean, shielded: boolean, effects: Effects) {
-      if (alive) {
-        if (out > 0) { effects.burst(0xf4f1e8, x, z, 12, 3, 0.35); }
-        out = 0;
-        actor.y = 0;
-        actor.model.visible = true;
-      } else {
-        if (out === 0) {
-          swimming = !onLand(x, z);
-          if (!swimming) { effects.burst(0xf4f1e8, x, z, 14, 3, 0.35); }
+      if (!alive) {
+        if (!out) {
+          out = true;
+          if (landed(actor.x, actor.z)) { effects.burst(0xf4f1e8, actor.x, actor.z, 8, 3, 0.25); }
+          actor.collapse();
         }
-        const before = actor.y;
-        out += dt;
-        // into the swamp, or nothing left but the hat
-        actor.y = swimming ? -9 * out * out : 0;
-        if (swimming && before > SWAMP_Y && actor.y <= SWAMP_Y) { effects.splash(x, z); }
-        actor.model.visible = !swimming || actor.y > SWAMP_Y - 1.5;
+        actor.flop(dt, Infinity, effects);
+        return;
       }
-      for (const node of [body, ...limbs]) { node.visible = alive || swimming; }
-      actor.update(dt, x, z, alive ? aim : null, 0, alive && frozen, alive && slowed, alive && shielded, effects);
-      if (!alive && !swimming) { actor.hat.position.y = Math.max(0.08, actor.rest[1].y - out * out * 5); }
+      if (out) {
+        out = false;
+        actor.recover();
+        effects.burst(0xf4f1e8, x, z, 12, 3, 0.35);
+      }
+      actor.model.visible = true;
+      actor.update(dt, x, z, aim, 0, frozen, slowed, shielded, effects);
     },
   });
 }
+
+const FRIENDS: Record<AllyKind, { model: ModelName; height: number }> = {
+  bones: { model: "bones", height: 1.25 }, toad: { model: "toad", height: 1.7 }, chicken: { model: "chicken", height: 1.1 },
+  snowmen: { model: "snowman", height: 1.8 }, clones: { model: "wizard", height: 1.8 }, golem: { model: "golem", height: 2.3 },
+};
+/** Someone a grand spell called for. */
+export function createFriend(root: Container3D, kind: AllyKind, robe: number) {
+  const { model, height } = FRIENDS[kind];
+  const actor = createActor(root, makeModel(model, root, robe), height, 10);
+  const [, , wingL, wingR] = actor.parts;
+  let facing: number | null = null;
+  let staring = 0;
+  let age = Math.random();
+  let gone = false;
+  let jump = 0;
+
+  return Object.assign(actor, {
+    kind,
+    /** Looks at what it's about to hit. */
+    lookAt(x: number, z: number) {
+      facing = Math.atan2(z - actor.z, x - actor.x);
+      staring = 0.7;
+    },
+    vanish(effects: Effects) {
+      gone = true;
+      if (kind === "chicken" || kind === "clones") { effects.burst(kind === "chicken" ? 0xff6b2c : 0xff8ae2, actor.x, actor.z, 14, 4, 0.28, actor.y + 0.8); }
+      if (kind !== "clones") { actor.collapse(); }
+    },
+    /** Returns false when there's nothing left to draw. */
+    updateFriend(dt: number, x: number, z: number, effects: Effects): boolean {
+      if (gone) { return kind !== "clones" && actor.flop(dt, 0.5, effects); }
+      age += dt;
+      staring -= dt;
+      if (kind === "chicken") {
+        actor.y = 2.1 + Math.sin(age * 5) * 0.2;
+        if (Math.random() < dt * 25) { effects.puff(Math.random() < 0.5 ? 0xffc933 : 0xff6b2c, x + (Math.random() - 0.5) * 0.5, actor.y + 0.5, z + (Math.random() - 0.5) * 0.5, 0.2, 0.45, 0, 1, 0); }
+      }
+      // a toad doesn't walk
+      jump -= dt;
+      if (kind === "toad" && actor.speed > 1 && jump <= 0) { jump = 0.5; actor.leap(0.42, 0.9); actor.squash(4); }
+      actor.update(dt, x, z, staring > 0 ? facing : null, 0, false, false, false, effects);
+      if (kind === "chicken") {
+        const flap = Math.sin(age * 26) * 0.7;
+        wingL.rotation.set(0, 0, flap);
+        wingR.rotation.set(0, 0, -flap);
+      }
+      return true;
+    },
+  });
+}
+export type FriendActor = ReturnType<typeof createFriend>;
 
 export function createMonster(root: Container3D, kind: MonsterKind) {
   const actor = createActor(root, makeModel(MODELS[kind], root), HEIGHTS[kind], 8);
   let windup = 0;
   let circle: Mesh3D = null;
-  /** Seconds since it was beaten, once it was. */
-  let gone = -1;
-  let swimming = false;
+  let gone = false;
 
   return Object.assign(actor, {
     kind,
     beaten(effects: Effects) {
-      gone = 0;
+      gone = true;
       circle?.destroy();
       circle = null;
-      swimming = !onLand(actor.x, actor.z);
-      if (!swimming) {
-        const big = kind === "boss" ? 3 : 1;
-        effects.burst(0xf4f1e8, actor.x, actor.z, 10 * big, 3 * big, 0.3 * Math.sqrt(big), actor.height / 2);
-        effects.burst(0x5fb6b0, actor.x, actor.z, 6 * big, 4 * big, 0.2 * Math.sqrt(big), actor.height / 2);
-      }
+      actor.collapse();
+      // there's nothing left of a Popper
+      if (kind === "popper" && landed(actor.x, actor.z)) { actor.model.visible = false; }
+      if (landed(actor.x, actor.z)) { effects.burst(0x5fb6b0, actor.x, actor.z, kind === "boss" ? 18 : 6, 4, 0.2, actor.height / 2); }
     },
     /** Returns false when there's nothing left to draw. */
     updateMonster(dt: number, x: number, z: number, winding: boolean, frozen: boolean, slowed: boolean, shielded: boolean, effects: Effects): boolean {
-      if (gone >= 0) {
-        gone += dt;
-        if (!swimming) { return false; }
-        const before = actor.y;
-        actor.y = -9 * gone * gone;
-        actor.update(dt, actor.x, actor.z, null, 0, false, false, false, effects);
-        if (before > SWAMP_Y && actor.y <= SWAMP_Y) { effects.splash(actor.x, actor.z); }
-        return actor.y > SWAMP_Y - actor.height;
+      if (gone) {
+        if (!actor.model.visible) { return false; }
+        if (actor.flop(dt, kind === "boss" ? 2 : 0.7, effects)) { return true; }
+        // it goes up in smoke
+        if (actor.model.visible) {
+          const big = kind === "boss" ? 3 : 1;
+          effects.burst(0xf4f1e8, actor.x, actor.z, 8 * big, 2.5 * big, 0.3 * Math.sqrt(big), 0.4 * big);
+        }
+        return false;
       }
       windup = winding ? Math.min(1, windup + dt / MONSTERS[kind].windup) : Math.max(0, windup - dt * 9);
       // about to blow: it swells and shakes

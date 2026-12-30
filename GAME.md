@@ -8,8 +8,8 @@ minutes. Survive wave 5 and everyone wins; if the cauldron breaks, everyone lose
 **Core rule:** every spell affects everyone it touches: monsters, friends and you. Only the cauldron is immune to spells,
 so Life doesn't mend it either. Jets, cones and scythes start at the caster and leave them out.
 
-**Mixing:** queue 1 to 3 elements, repeats allowed, in any order. That makes 119 mixes. **Ordinary spells aren't made by
-hand** (the eight grand spells below are): shape, effects, name, description and colors all come from one table, `RULES` in `src/shared/spells.ts`. A new
+**Mixing:** queue 1 to 3 elements, repeats allowed, in any order. That makes 285 mixes. **Ordinary spells aren't made by
+hand** (the grand spells below are): shape, effects, name, description and colors all come from one table, `RULES` in `src/shared/spells.ts`. A new
 element is one more row there, plus a sign in `src/client/hud.ts`. Code is only needed for an effect or shape nothing has yet.
 
 | Element | Each copy adds |
@@ -21,6 +21,13 @@ element is one more row there, plus a sign in `src/client/hud.ts`. Code is only 
 | Shield | 15 shield for 6 s, which soaks up damage. Shields don't stack: the bigger one counts |
 | Death | 10 damage, and the caster gets up to 10 of the health each other body lost |
 | Illusion | 1 s of confusion (wizards walk backwards, monsters wander) and 2 s of a decoy of the caster |
+| Storm, after 2 waves | 12 damage, and lightning jumps to one more body within 5 m for 10. Together with Water, twice as many |
+| Earth, after 6 waves | 8 damage and a boulder: they stand in a row across the aim for 10 s and block the way. With Fire, 3 s of lava |
+| Void, after 12 waves | 5 damage and 2.5 m of pull toward the middle, or toward the caster. On yourself you blink that far instead |
+
+**Unlocks:** the last three elements are locked at first. Every wave a player survives counts, over all their runs, won or
+lost, and is saved for them (`waves` in `src/storage.ts`). The price is `waves` in `RULES`. The server refuses mixes with
+elements a player doesn't have.
 
 A decoy stands in the middle of what the spell covers. Monsters within 7 m go for it before any wizard, and it pops when
 hit. A wizard has one at a time. A spell's own shield comes after its damage, so it never blocks itself.
@@ -33,11 +40,13 @@ The most common element sets the shape:
 - Shield: dome, everything within 3 m of the caster. Its push leaves the caster where they are
 - Death: 4 m, 150° scythe swing
 - Illusion: everything within 2.5 m of the aim point
+- Storm 1.8 m, Earth 2.4 m and Void 3.2 m around the aim point
 - Tie for most: 3 m blast at the aim point
 
 **Bigger mixes are bigger:** two copies of the main element make its shape 1.2 times the size, three make it 1.4 times.
 Two or more of Fire as the main element leave flames where they land, and Life a healing garden: 1 s for each copy, 5
-damage or healing twice a second to everyone inside.
+damage or healing twice a second to everyone inside. Two or more of Void tear a hole, 2 s for each copy: walkers go around
+it, but whoever is flung over it falls in.
 
 **Chain reactions:** every element starts one, and links follow each other after 0.18 s. The numbers are `BURSTS` in
 `src/shared/constants.ts`. They hit wizards too (with less damage), and give the kill to whoever started it.
@@ -53,7 +62,7 @@ damage or healing twice a second to everyone inside.
 **Wild stars:** the first drops after 8 beaten monsters, then one every 7 plus 3 per player. Whoever walks over it gets 6 s
 of wild magic: half the cooldown, and the mix stays in the queue, so every click casts it again.
 
-**Grand spells** are made by hand, one for each of eight mixes. Every wizard has a star beside the queue: while it's gold,
+**Grand spells** are made by hand, one for each of 18 mixes. Every wizard has a star beside the queue: while it's gold,
 casting one of these mixes gives the grand spell instead of what the rules make of it. Then the star needs 12 s to shine
 again, and until then, or cast on yourself, the mix is its ordinary spell. They hit wizards too, with less damage.
 
@@ -67,6 +76,27 @@ again, and until then, or cast on yourself, the mix is its ordinary spell. They 
 | Fire, Life, Life | Rise and Shine | 50 healing in 5 m. The knocked out come back right there, with 30 shield and 3 s of wild magic |
 | Fire, Life, Shield | Sunny Side Beam | 14 m ray for 2.4 s that follows the aim, 11 damage four times a second |
 | Life, Life, Illusion | Gravity's Day Off | Everyone in 4.2 m floats helplessly for 2.4 s, then drops for 35 |
+| Death, Death, Life | Bone Buddies | Summons three skeletons who fight for 14 s |
+| Water, Water, Life | Big Hungry Toad | Summons a toad that swallows small monsters whole, 14 s |
+| Fire, Fire, Life | Flaming Chicken | Summons a chicken that lays burning eggs on monsters, 9 s |
+| Frost, Frost, Shield | Snowman Squad | Summons three snowmen whose snowballs slow, 14 s |
+| Illusion, Illusion, Shield | Me, Myself and I | Summons three copies of the caster who shoot, 12 s |
+| Earth, Earth, Life | Pet Rock | Summons a rock with 250 health that monsters go for first, 16 s |
+| Storm, Storm, Shield | Everybody Gets One | Lightning visits everyone within 9 m in turn for 4 s, 24 damage |
+| Earth, Earth, Fire | Tiny Volcano | Throws lava around for 5 s |
+| Void, Void, Illusion | Return to Sender | Everyone in 3.4 m lands on the furthest dock |
+| Void, Void, Void | Absolutely Nothing | Rolls along for 5 s, eats scenery and small monsters, leaves a hole |
+
+**Summoned friends** are in `src/shared/allies.ts` (numbers) and `src/rooms/allies.ts` (what they do). Spells pass through
+them, and only monsters hurt them.
+
+**Scenery breaks:** spells, chain reactions, flung bodies and Grumblestump damage everything standing on the island. Trees
+and pillars topple away from the hit onto whoever is there, barrels blow up and set each other off, mushrooms heal and
+bounce, rocks, walls and huts burst into rubble. It stays broken until the next run. Kinds and places are in
+`src/shared/scenery.ts`. Monsters walk around it, chew through boulders, and the boss walks right through.
+
+**Ragdolls:** the beaten and the knocked out go limp, fly where the hit sent them, bounce and lie there. A push of 3 m or
+more sends a body head over heels. Only for show, in `src/client/actors.ts`.
 
 Mixes and words are in `src/shared/grands.ts`, damage in `BURSTS`, what they do in `src/rooms/grands.ts` and how they look
 in `src/client/grands.ts`. B or a tap on the star opens the book that lists them.
@@ -87,7 +117,7 @@ A mix with several of these pairs gets all of them: Fire + Water + Frost is Stea
 spell isn't ready.
 
 **Controls:** WASD (or arrows) moves, also while casting. The mouse aims. Q Fire, E Water, R Frost, F Life, X Shield, C Death
-and V Illusion are all in reach of the walking hand; 1 to 7 add the same elements in that order. Left click casts, right
+and V Illusion are all in reach of the walking hand; T Storm, G Earth and Z Void come later. 1 to 9 and 0 add the same elements in that order. Left click casts, right
 click self-casts, Space clears the queue, B opens the book of grand spells. The ground shows what a left click would cover. A click during the
 cooldown casts as soon as it's over.
 
@@ -96,8 +126,8 @@ magic, sparks drawn into it, and a rune where the spell will be (jets, cones and
 The real spell replaces it when the answer arrives, and a refused cast fizzles after 1.5 s. It's only for show: no hits,
 damage or delay (`src/client/prepare.ts`).
 
-**On phones and tablets:** the left thumb walks with a stick that appears where it lands. On the right are the seven
-elements, Self and Cast. Tapping Cast goes for the nearest monster (a healing ring, or a mix of only Life and Shield, goes for the nearest hurt friend, or
+**On phones and tablets:** the left thumb walks with a stick that appears where it lands. On the right are the
+elements they have, Self and Cast. Tapping Cast goes for the nearest monster (a healing ring, or a mix of only Life and Shield, goes for the nearest hurt friend, or
 you); dragging it aims by hand, letting go casts, and dragging back to the middle calls it off. Self dashes the way you
 last walked or cast. The × beside the queue clears it. Both ways of holding the phone work. The game switches to
 whichever was used last, touch or mouse (`src/client/device.ts`).
@@ -145,7 +175,7 @@ On touch screens health is under the queue, which moves above the buttons when t
 Inside Discord's phone app the HUD, buttons and menus keep out of the safe area Discord reports (`src/client/safearea.ts`),
 while the island still fills the screen.
 
-**Later, if people ask:** PvP and team lobbies, more elements (void), perks between waves, parkour
+**Later, if people ask:** PvP and team lobbies, perks between waves, parkour
 islands, levelling up. Music isn't in yet either.
 
 **Sound:** everything is heard from where it happens: from its side, quieter and duller with distance. The ears are your
@@ -170,7 +200,7 @@ top right turns sound off, which is remembered.
 - Player robes `#8E44EC`, `#FFC933`, `#FF5FA2`, `#F4F1E8`
 
 **Shape and scale:** wizards are 1.8 m tall, a third of it hat, with big hands and tiny feet. Boglings and Poppers are 1 m, Spitters 1.35 m, Shellbacks
-1.6 m, Grumblestump 5 m. The cauldron is 2.5 m wide. The island is 30 m across, with a dock on each side for the
+1.6 m, Grumblestump 5 m. The cauldron is 2.5 m wide. The island is 42 m across, with a dock on each side for the
 monsters. Outlines are about 3 px on screen.
 
 **Light and camera:** warm late-afternoon sun from the upper left, soft shadows, glowing spells. Each player has their own

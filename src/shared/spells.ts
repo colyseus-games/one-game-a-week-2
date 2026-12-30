@@ -1,5 +1,5 @@
 /** `ball` bursts, `jet`, `cone` and `scythe` start at the caster, `dome` is around them, the rest appear at the aim point. */
-export type Shape = "ball" | "jet" | "cone" | "ring" | "dome" | "scythe" | "mirage" | "blast";
+export type Shape = "ball" | "jet" | "cone" | "ring" | "dome" | "scythe" | "mirage" | "bolt" | "slide" | "well" | "blast";
 
 /** What copies of an element add up to. */
 export interface Effects {
@@ -16,9 +16,15 @@ export interface Effects {
   dizzy: number;
   /** Seconds a copy of the caster stays, which monsters go after. */
   decoy: number;
+  /** How many more bodies its lightning jumps to. */
+  zaps: number;
+  /** Boulders it raises, side by side across the aim. */
+  rocks: number;
+  /** Meters toward the middle. On yourself, how far you blink. */
+  pull: number;
 }
 
-export interface Leftovers { flames: number; garden: number; }
+export interface Leftovers { flames: number; garden: number; hole: number; }
 
 interface ElementRule {
   name: string;
@@ -34,6 +40,8 @@ interface ElementRule {
   each: Partial<Effects>;
   /** Seconds each copy leaves behind, when it's the main element at least twice. */
   leaves?: Partial<Leftovers>;
+  /** Waves a player has to survive, over all their runs, before they can mix it. */
+  waves?: number;
 }
 
 /**
@@ -48,12 +56,18 @@ const RULES = {
   s: { name: "Shield", key: "X", color: 0xffd23f, verb: "protects", adjective: "Armored", shape: "dome", noun: "Shield Dome", each: { shield: 15 } },
   d: { name: "Death", key: "C", color: 0x9b4dff, verb: "steals health", adjective: "Deadly", shape: "scythe", noun: "Reaper's Swipe", each: { damage: 10, drain: 10 } },
   v: { name: "Illusion", key: "V", color: 0xff8ae2, verb: "confuses", adjective: "Confusing", shape: "mirage", noun: "Mirage", each: { dizzy: 1, decoy: 2 } },
+  t: { name: "Storm", key: "T", color: 0xffe94a, verb: "jumps around", adjective: "Shocking", shape: "bolt", noun: "Thunderbolt", each: { damage: 12, zaps: 1 }, waves: 2 },
+  e: { name: "Earth", key: "G", color: 0xb9743c, verb: "raises rocks", adjective: "Rocky", shape: "slide", noun: "Rockslide", each: { damage: 8, rocks: 1 }, waves: 6 },
+  o: { name: "Void", key: "Z", color: 0x4b3fd6, verb: "pulls", adjective: "Hollow", shape: "well", noun: "Gravity Well", each: { damage: 5, pull: 2.5 }, leaves: { hole: 2 }, waves: 12 },
 } satisfies Record<string, ElementRule>;
 
-/** One letter each: `i` is Frost (ice) and `v` Illusion (vision). A mix is one to three of them, in any order. */
+/** One letter each: `i` is Frost (ice), `v` Illusion (vision), `t` Storm (thunder) and `o` Void (nothing). A mix is one to three of them, in any order. */
 export type Element = keyof typeof RULES;
 export const ELEMENTS = Object.keys(RULES) as Element[];
 export const ELEMENT_RULES: Record<Element, ElementRule> = RULES;
+
+/** Whether someone who survived that many waves can mix it. */
+export const isUnlocked = (mix: string, waves: number) => [...mix].every((element) => (ELEMENT_RULES[element as Element].waves ?? 0) <= waves);
 
 export const MAX_MIX = 3;
 export const AIM_RANGE = 10;
@@ -76,7 +90,12 @@ export const FANS = {
   scythe: { length: 4, half: (Math.PI * 5) / 12 },
 };
 /** How far the shapes with a center reach from it. */
-export const RADIUS = { ball: 2, ring: 3, dome: 3, mirage: 2.5, blast: 3 };
+export const RADIUS = { ball: 2, ring: 3, dome: 3, mirage: 2.5, bolt: 1.8, slide: 2.4, well: 3.2, blast: 3 };
+/** How far lightning jumps, and what it does to everyone after the first. */
+export const ZAP_JUMP = 5;
+export const ZAP_DAMAGE = 10;
+/** Seconds of flames from Fire and Earth together. */
+export const LAVA_SECONDS = 3;
 
 /** These leave out their caster, and push along the aim. */
 export const fromCaster = (shape: Shape): shape is "jet" | "cone" | "scythe" => shape === "jet" || shape === "cone" || shape === "scythe";
@@ -89,7 +108,7 @@ export interface Spell extends Effects, Leftovers {
   size: number;
   /** Seconds. */
   freeze: number;
-  steam: boolean; shatter: boolean; ice: boolean; oops: boolean;
+  steam: boolean; shatter: boolean; ice: boolean; oops: boolean; storm: boolean; lava: boolean;
 }
 
 const MIX = new RegExp(`^[${ELEMENTS.join("")}]{1,${MAX_MIX}}$`);
@@ -106,25 +125,30 @@ function parts(mix: string) {
 /** Every rule about mixing, in one place. */
 export function solve(mix: string): Spell {
   const { leaders, most } = parts(mix);
-  const sum: Effects = { damage: 0, heal: 0, push: 0, slow: 0, shield: 0, drain: 0, dizzy: 0, decoy: 0 };
+  const sum: Effects = { damage: 0, heal: 0, push: 0, slow: 0, shield: 0, drain: 0, dizzy: 0, decoy: 0, zaps: 0, rocks: 0, pull: 0 };
   for (const element of mix) {
     for (const [effect, amount] of Object.entries(ELEMENT_RULES[element as Element].each)) { sum[effect as keyof Effects] += amount; }
   }
   const has = (elements: string) => [...elements].every((element) => mix.includes(element));
   const oops = has("fwl");
   const frozen = mix === "iii";
+  const leaves = (what: keyof Leftovers) => (most > 1 ? (ELEMENT_RULES[leaders[0]].leaves?.[what] ?? 0) * most : 0);
   return {
     ...sum,
     shape: leaders.length > 1 ? "blast" : ELEMENT_RULES[leaders[0]].shape,
     size: SIZES[most - 1],
-    flames: most > 1 ? (ELEMENT_RULES[leaders[0]].leaves?.flames ?? 0) * most : 0,
-    garden: most > 1 ? (ELEMENT_RULES[leaders[0]].leaves?.garden ?? 0) * most : 0,
+    flames: has("fe") ? LAVA_SECONDS : leaves("flames"),
+    garden: leaves("garden"),
+    hole: leaves("hole"),
+    zaps: sum.zaps * (has("tw") ? 2 : 1), // water carries it
     slow: frozen ? 0 : sum.slow,
     freeze: frozen ? 2 : 0,
     oops,
     steam: has("fw") && !oops, // the oops replaces the steam
     shatter: has("fi"),
     ice: has("wi"),
+    storm: has("tw"),
+    lava: has("fe"),
   };
 }
 
@@ -149,11 +173,16 @@ export function describe(mix: string): string {
     spell.shield && `${spell.shield} shield`,
     spell.dizzy && `${spell.dizzy} s confusion`,
     spell.decoy && `${spell.decoy} s decoy`,
-    spell.flames && `${spell.flames} s flames`,
+    spell.zaps && `jumps ${spell.zaps} time${spell.zaps > 1 ? "s" : ""}`,
+    spell.rocks && `${spell.rocks} boulder${spell.rocks > 1 ? "s" : ""}`,
+    spell.pull && `${spell.pull} m pull`,
+    spell.hole && `${spell.hole} s hole`,
+    spell.lava ? `${spell.flames} s lava` : spell.flames && `${spell.flames} s flames`,
     spell.garden && `${spell.garden} s garden`,
     spell.steam && "Steam",
     spell.shatter && "Shatter",
     spell.ice && "Ice Rink",
+    spell.storm && "Conductive",
   ].filter(Boolean).join(", ");
 }
 

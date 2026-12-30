@@ -1,6 +1,5 @@
-import {
-  CAULDRON_R, DOCK_END, DOCK_HALF, ICE_PUSH_DECAY, ISLAND_R, OBSTACLES, PUSH_DECAY, WIZARD_R, WIZARD_SPEED,
-} from "./constants.js";
+import { CAULDRON_R, DOCK_END, DOCK_HALF, ICE_PUSH_DECAY, ISLAND_R, PUSH_DECAY, WIZARD_R, WIZARD_SPEED } from "./constants.js";
+import type { Solid } from "./scenery.js";
 
 /** Structural types on purpose: the same step runs on a server Schema instance and on the client's predicted copy. */
 export interface Body {
@@ -19,7 +18,9 @@ export interface MoveInputLike { moveX: number; moveY: number; }
 
 const clamp = (value: number, min: number, max: number) => (value < min ? min : value > max ? max : value);
 
-export function onLand(x: number, y: number): boolean {
+/** `solids` are for their holes. */
+export function onLand(x: number, y: number, solids: readonly Solid[] = []): boolean {
+  for (const solid of solids) { if (solid.hole && Math.hypot(solid.x - x, solid.y - y) < solid.r) { return false; } }
   if (x * x + y * y <= ISLAND_R * ISLAND_R) { return true; }
   return (Math.abs(x) <= DOCK_HALF && Math.abs(y) <= DOCK_END) || (Math.abs(y) <= DOCK_HALF && Math.abs(x) <= DOCK_END);
 }
@@ -59,7 +60,7 @@ function pushOut(body: Body, x: number, y: number, distance: number) {
 }
 
 /** One step of anything that walks. `dirX` and `dirY` are at most a unit long. */
-export function moveBody(body: Body, dirX: number, dirY: number, speed: number, radius: number, dt: number) {
+export function moveBody(body: Body, dirX: number, dirY: number, speed: number, radius: number, dt: number, solids: readonly Solid[]) {
   const top = body.frozen > 0 ? 0 : body.slow > 0 ? speed / 2 : speed;
   const grip = Math.min(1, (body.ice ? 1.6 : 16) * dt);
   body.vx += (dirX * top - body.vx) * grip;
@@ -73,7 +74,7 @@ export function moveBody(body: Body, dirX: number, dirY: number, speed: number, 
   body.ky = Math.abs(body.ky) < 0.05 ? 0 : body.ky * fade;
 
   pushOut(body, 0, 0, CAULDRON_R + radius);
-  for (const obstacle of OBSTACLES) { pushOut(body, obstacle.x, obstacle.y, obstacle.r + radius); }
+  for (const solid of solids) { if (!solid.hole || !free) { pushOut(body, solid.x, solid.y, solid.r + radius); } }
   if (!free) { stayOnLand(body); }
 
   body.slow = Math.max(0, body.slow - dt);
@@ -89,11 +90,11 @@ export function shove(body: Body, dirX: number, dirY: number, distance: number) 
 
 /**
  * The movement step of a wizard, run identically by the server (once per received input) and by the client
- * reconciler (predict, then replay on rollback). Pure function of (state, input, dt), or prediction drifts.
+ * reconciler (predict, then replay on rollback). Pure function of (state, input, dt, solids), or prediction drifts.
  */
-export function stepWizard(wizard: WizardBody, input: MoveInputLike, dt: number): void {
+export function stepWizard(wizard: WizardBody, input: MoveInputLike, dt: number, solids: readonly Solid[]): void {
   if (!wizard.alive) { return; }
   // confused wizards walk backwards
   const scale = (input.moveX !== 0 && input.moveY !== 0 ? Math.SQRT1_2 : 1) * (wizard.dizzy > 0 ? -1 : 1);
-  moveBody(wizard, input.moveX * scale, input.moveY * scale, WIZARD_SPEED, WIZARD_R, dt);
+  moveBody(wizard, input.moveX * scale, input.moveY * scale, WIZARD_SPEED, WIZARD_R, dt, solids);
 }

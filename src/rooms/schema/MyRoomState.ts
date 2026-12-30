@@ -1,6 +1,8 @@
 import { schema, t, type SchemaType } from "@colyseus/schema";
+import type { AllyKind } from "../../shared/allies.js";
 import type { MonsterKind } from "../../shared/constants.js";
 import type { GrandKind } from "../../shared/grands.js";
+import type { PropKind } from "../../shared/scenery.js";
 import type { ThemeName } from "../../shared/waves.js";
 
 /**
@@ -28,6 +30,8 @@ export const Player = schema({
   wild: t.uint8(),
   /** Seconds until their next grand spell. */
   grand: t.uint8(),
+  /** Waves they have survived, in this run and all before: what unlocks elements. */
+  waves: t.uint32(),
   aim: t.float32(),
   /** The elements they're holding, for everyone to see. */
   mix: t.string(),
@@ -70,6 +74,26 @@ export const Zone = schema({
 }, "Zone");
 export type Zone = SchemaType<typeof Zone>;
 
+/** A tree, a barrel, a boulder, a hole: what stands around. */
+export const Prop = schema({
+  kind: t.string<PropKind>(),
+  x: t.float32(), y: t.float32(),
+  r: t.float32(),
+  turn: t.float32(),
+  hp: t.uint8(),
+}, "Prop");
+export type Prop = SchemaType<typeof Prop>;
+
+/** A friend somebody summoned. */
+export const Ally = schema({
+  kind: t.string<AllyKind>(),
+  x: t.float32(), y: t.float32(),
+  hp: t.uint8(),
+  /** Whose it is, for its color. */
+  robe: t.uint8(),
+}, "Ally");
+export type Ally = SchemaType<typeof Ally>;
+
 export const Award = schema({
   title: t.string(),
   detail: t.string(),
@@ -82,6 +106,8 @@ export const MyRoomState = schema({
   players: t.map(Player),
   monsters: t.map(Monster),
   zones: t.map(Zone),
+  props: t.map(Prop),
+  allies: t.map(Ally),
   /** `break` counts down to the next wave. */
   phase: t.string<"break" | "wave" | "won" | "lost">().default("break"),
   wave: t.uint8().default(1),

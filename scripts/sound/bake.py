@@ -51,6 +51,24 @@ SOUNDS = {
     "cast_s": (-15, .35, [[L("sfx/gong_01", .8, speed=1.25), L("synth/synth_misc_15", .6), L("magical_3", .5, speed=1.5, dur=1.2, fade=.4), L("more/sfx100v2_metal_hit_01", .25, speed=1.4, hp=600)]]),
     "cast_d": (-14, .4, [[L("more/sfx100v2_air_03", .7, speed=.75), L("rpg/blade_03", .35, .03, speed=.7), L("crea/monster_03", .7, .05, speed=.75, to=.6), L("crea/ooh", .4, .05, speed=.7, to=.5)]]),
     "cast_v": (-16, .45, [[L("magical_4", 1, dur=1.4, speed=1.6, to=1, fade=.4), L("crea2/weird_06", .4, .05, speed=1.3, to=1.8), L("synth/power_up_03", .2, .1, speed=1.2)]]),
+    "cast_t": (-14, .25, [
+        [L("more/sfx100v2_thunder_01", 1, start=.7, dur=1, speed=1.2, fade=.6), L("synth/synth_laser_07", .4, dur=.4, speed=1.1, fade=.25), L("sfx/shot_01", .6, hp=700)],
+        [L("more/sfx100v2_thunder_01", 1, start=.8, dur=1, speed=1.35, fade=.6), L("synth/synth_laser_05", .4, dur=.4, speed=1, fade=.25), L("sfx/shot_02", .6, hp=700)]]),
+    "cast_e": (-13, .15, [
+        [L("rpg/stones_03", 1, speed=.8), L("sfx/slam_02", .8, speed=.8), L("bang/cannon_02", .5, speed=.6, lp=500)],
+        [L("rpg/stones_02", 1, speed=.8), L("sfx/slam_07", .8, speed=.7), L("bang/cannon_04", .5, speed=.6, lp=500)]]),
+    "cast_o": (-14, .5, [[L("more/sfx100v2_misc_22", .8, speed=1.4, to=.6, dur=1.3, fade=.5), L("more/sfx100v2_air_03", .7, speed=.6, back=True, rise=.1), L("magical_4", .3, dur=1, speed=.7, to=.4, fade=.4)]]),
+    # scenery
+    "break_wood": (-13, .15, [
+        [L("sfx/wooden_01", 1, speed=.7), L("more/sfx100v2_wood_hit_02", .8, .05, speed=.7), L("sfx/wooden_02", .6, .12, speed=.8), L("sfx/slam_07", .5, .05)],
+        [L("sfx/wooden_03", 1, speed=.6), L("more/sfx100v2_wood_hit_01", .8, .04, speed=.7), L("sfx/wooden_01", .6, .1, speed=.9), L("sfx/slam_02", .5, .05)]]),
+    "break_stone": (-12, .2, [
+        [L("rpg/stones_03", 1, speed=.75), L("sfx/slam_02", .8, speed=.8), L("rpg/stones_01", .6, .12)],
+        [L("rpg/stones_02", 1, speed=.75), L("sfx/slam_07", .8, speed=.8), L("rpg/stones_04", .6, .1)]]),
+    # friends
+    "summon": (-14, .4, [[L("magical_3", .7, speed=1.4), L("sfx/plop_02", .9, .1, speed=.8), L("sfx/plop_01", .8, .22, speed=.9), L("sfx/plop_02", .8, .34), L("sfx/gong_01", .3, speed=1.2)]]),
+    "lick": (-15, .1, [[L("crea2/slime_08", 1, speed=1.3), L("sfx/plop_01", .9, .12, speed=1.3), L("crea/burp_02", .5, .35, speed=.8)]]),
+    "blink": (-16, .4, [[L("teleport", 1, speed=1.6, to=2.2), L("sfx/plop_02", .4, .2, speed=1.4)]]),
     # around casting
     "charge": (-24, .1, [[L("magical_2", 1, dur=.45, speed=1.5, back=True, rise=.05), L("more/sfx100v2_air_03", .3, .08, speed=.9, back=True)]]),
     "throw": (-17, .1, [[L("rpg/spell_fire_07", 1, speed=1.3), L("more/sfx100v2_air_03", .5, speed=.9), L("rpg/spell_fire_01", .4, dur=.5, fade=.3)]]),
@@ -124,6 +142,9 @@ SOUNDS = {
     "pick_s": (-22, .1, [[L("sfx/metal_07", 1, dur=.35, speed=1.8, fade=.2)]]),
     "pick_d": (-21, .1, [[L("sfx/wooden_01", .8, speed=.8), L("crea/weird_03", .5, speed=.9)]]),
     "pick_v": (-22, .2, [[L("ui/question_003", 1, speed=.8, to=1.2)]]),
+    "pick_t": (-22, .1, [[L("synth/synth_laser_07", .5, dur=.2, speed=1.5, fade=.1), L("sfx/shot_01", .4, dur=.2, hp=1500, fade=.1), L("ui/pluck_001", .4, speed=1.4)]]),
+    "pick_e": (-21, .05, [[L("rpg/stones_01", 1, dur=.4, fade=.2), L("ui/drop_002", .4, speed=.7)]]),
+    "pick_o": (-21, .3, [[L("sfx/plop_01", .7, speed=.5), L("magical_2", .5, dur=.4, speed=.8, back=True, fade=.1)]]),
     "refuse": (-22, 0, [[L("ui/error_004", 1)]]),
     "clear": (-22, 0, [[L("ui/minimize_009", 1)]]),
     "book": (-20, 0, [[L("rpg/book_03", 1)]]),

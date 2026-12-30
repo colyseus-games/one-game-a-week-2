@@ -1,5 +1,5 @@
 import { Container, Graphics, type Application } from "pixi.js";
-import { AIM_RANGE, COOLDOWN, ELEMENTS, MAX_MIX } from "../shared/spells.js";
+import { AIM_RANGE, COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, isUnlocked } from "../shared/spells.js";
 import { device } from "./device.js";
 import { CLEAR_X, CREAM, label, sign } from "./hud.js";
 import { edgeLayout } from "./layout.js";
@@ -41,17 +41,20 @@ export function createTouch(app: Application, actions: Actions) {
   let aim: Finger | null = null;
   let playing = false;
   let able = false;
+  /** How many waves this player survived, which says what they can mix. */
+  let waves = 0;
 
   function layout() {
     const edge = edgeLayout(app.screen.width, app.screen.height, device.touch, safeArea);
     const cast = { x: edge.w - 70, y: edge.h - 78 };
-    // the elements, then self, in two arcs a thumb can follow: five outside, and three inside
-    const arc = [...ELEMENTS, "self"].map((what, i) => {
-      const outside = i < 5;
-      const angle = ((outside ? 174 + i * 25.5 : 180 + (i - 5) * 45) * Math.PI) / 180;
-      const far = outside ? 157 : 93;
-      return { what, x: cast.x + Math.cos(angle) * far, y: cast.y + Math.sin(angle) * far };
-    });
+    // the first elements, then self, in two arcs a thumb can follow: five outside, and three inside
+    const first = ELEMENTS.filter((element) => !ELEMENT_RULES[element].waves);
+    const arc = [...first, "self", ...ELEMENTS.filter((element) => ELEMENT_RULES[element].waves)].map((what, i) => {
+      // and what's unlocked later around those
+      const [angle, far] = i < 5 ? [174 + i * 25.5, 157] : i < 8 ? [180 + (i - 5) * 45, 93] : [222 + (i - 8) * 21, 221];
+      const turn = (angle * Math.PI) / 180;
+      return { what, x: cast.x + Math.cos(turn) * far, y: cast.y + Math.sin(turn) * far };
+    }).filter(({ what }) => what === "self" || isUnlocked(what, waves));
     return { ...edge, cast, arc, stick: { x: 96, y: edge.h - 96 }, clear: { x: edge.w / 2 + CLEAR_X, y: edge.mixY } };
   }
 
@@ -118,7 +121,8 @@ export function createTouch(app: Application, actions: Actions) {
     },
     /** Where the cast button is being dragged, or null if it isn't. */
     aim: () => aim && offsetOf(aim),
-    update(isPlaying: boolean, canAct: boolean, mix: string, cooldown: number) {
+    update(isPlaying: boolean, canAct: boolean, mix: string, cooldown: number, survived: number) {
+      waves = survived;
       playing = isPlaying;
       able = canAct;
       if (!playing) { letGo(); }

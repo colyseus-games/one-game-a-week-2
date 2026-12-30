@@ -1,13 +1,13 @@
 import assert from "assert";
 import { GRANDS, GRAND_KINDS, grandOf } from "../src/shared/grands.js";
-import { ELEMENTS, describe as describeMix, isMix, nameOf, place, solve, touches } from "../src/shared/spells.js";
+import { ELEMENTS, describe as describeMix, isMix, isUnlocked, nameOf, place, solve, touches } from "../src/shared/spells.js";
 
 const mixes = ELEMENTS.flatMap((a, i) => [a, ...ELEMENTS.slice(i).flatMap((b, j) => [a + b, ...ELEMENTS.slice(i + j).map((c) => a + b + c)])]);
 
 describe("mixing", () => {
-  it("makes a spell with its own name for all 119 mixes, and the order never matters", () => {
-    assert.strictEqual(new Set(mixes).size, 119);
-    assert.strictEqual(new Set(mixes.map(nameOf)).size, 119);
+  it("makes a spell with its own name for all 285 mixes, and the order never matters", () => {
+    assert.strictEqual(new Set(mixes).size, 285);
+    assert.strictEqual(new Set(mixes.map(nameOf)).size, 285);
     for (const mix of mixes) {
       assert.deepStrictEqual(solve(mix), solve([...mix].reverse().join("")));
       assert.strictEqual(nameOf(mix), nameOf([...mix].reverse().join("")));
@@ -35,6 +35,13 @@ describe("mixing", () => {
     assert.deepStrictEqual(["f", "ff", "fff", "ll", "wwf"].map((mix) => [solve(mix).flames, solve(mix).garden]), [[0, 0], [2, 0], [3, 0], [0, 2], [0, 0]]);
     const jet = place("jet", false, 0, 0, 5, 0, 0, 1.4);
     assert.ok(touches(jet, 11, 1, 0) && !touches(jet, 11.3, 0, 0));
+  });
+
+  it("does the same with storm, earth and void, once they're unlocked", () => {
+    assert.deepStrictEqual(["tt", "eef", "o"].map((mix) => solve(mix).shape), ["bolt", "slide", "well"]);
+    assert.deepStrictEqual([solve("tt").zaps, solve("tw").zaps, solve("eee").rocks, solve("oo").pull, solve("oo").hole, solve("ef").flames], [2, 2, 3, 5, 4, 3]);
+    assert.deepStrictEqual([0, 2, 6, 12].map((waves) => ELEMENTS.filter((element) => isUnlocked(element, waves)).length), [7, 8, 9, 10]);
+    assert.ok(!isUnlocked("ffo", 11) && isUnlocked("ffo", 12) && isUnlocked("ffw", 0));
   });
 
   it("knows the four specials", () => {

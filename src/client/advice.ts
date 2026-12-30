@@ -1,11 +1,11 @@
 import { DECOY_RANGE, ISLAND_R, MONSTERS, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
-import { GRANDS, GRAND_KINDS, type GrandKind } from "../shared/grands.js";
-import { AIM_RANGE, ELEMENTS, MAX_MIX, fromCaster, place, solve, touches, type Spell } from "../shared/spells.js";
+import { GRANDS, GRAND_KINDS, grandsFor, type GrandKind } from "../shared/grands.js";
+import { AIM_RANGE, ELEMENTS, MAX_MIX, ZAP_DAMAGE, fromCaster, isUnlocked, place, solve, touches, type Spell } from "../shared/spells.js";
 
 interface Wizard { x: number; y: number; hp: number; shield: number; }
 interface Foe { kind: MonsterKind; x: number; y: number; hp: number; shield: number; slowed: boolean; }
-/** `down` is how many wizards are knocked out, and `grand` whether our grand magic is ready. */
-export interface Situation { me: Wizard; friends: Wizard[]; monsters: Foe[]; down?: number; grand?: boolean; }
+/** `down` is how many wizards are knocked out, `grand` whether our grand magic is ready, and `waves` says which elements we have: all by default. */
+export interface Situation { me: Wizard; friends: Wizard[]; monsters: Foe[]; down?: number; grand?: boolean; waves?: number; }
 
 /** The mix each card shows, or null for a card with nothing to say. */
 export type Cards = (string | null)[];
@@ -42,10 +42,12 @@ function worth(spell: Spell, to: { x: number; y: number }, { me, friends }: Situ
   let good = 0;
   let drained = 0;
   let fooled = 0;
+  let touched = 0;
   for (const foe of foes) {
     const stats = MONSTERS[foe.kind];
     if (spell.decoy && Math.hypot(foe.x - at.cx, foe.y - at.cy) < DECOY_RANGE) { fooled++; }
     if (!touches(at, foe.x, foe.y, stats.radius)) { continue; }
+    touched++;
     const dealt = Math.min(foe.hp, Math.max(0, spell.damage * (spell.shatter && foe.slowed ? 2 : 1) - foe.shield));
     drained += Math.min(spell.drain, dealt);
     good += dealt;
@@ -65,6 +67,8 @@ function worth(spell: Spell, to: { x: number; y: number }, { me, friends }: Situ
     good += before < ISLAND_R && after > ISLAND_R + 0.5 ? foe.hp - dealt + 15 : (after - before) * 2;
   }
   good += Math.min(fooled, 4) * spell.decoy;
+  // the others are never far
+  good += Math.min(spell.zaps, foes.length - touched) * ZAP_DAMAGE + (touched > 0 ? spell.rocks * 3 + spell.pull * 2 + spell.hole : 0);
   good *= weight;
   good += Math.min(WIZARD_HP - me.hp, drained * weight) * 1.2;
   for (const wizard of [me, ...friends]) {
@@ -86,7 +90,7 @@ function worth(spell: Spell, to: { x: number; y: number }, { me, friends }: Situ
 export function advise(held: string, before: Cards, now: Situation, grand: GrandKind | null = null): Cards {
   const cards = held ? before.map((mix) => (mix && missing(mix, held) !== null ? mix : null)) : [...NONE];
   if (grand && held.length < MAX_MIX) {
-    const mixes = [grand, ...GRAND_KINDS].map((kind) => GRANDS[kind].mix).filter((mix) => missing(mix, held) !== null);
+    const mixes = [grand, ...grandsFor(now.waves ?? Infinity)].map((kind) => GRANDS[kind].mix).filter((mix) => missing(mix, held) !== null);
     const free = cards.lastIndexOf(null);
     if (mixes.length > 0 && free >= 0 && !mixes.some((mix) => cards.includes(mix))) { cards[free] = mixes[0]; }
   }
@@ -98,7 +102,7 @@ export function advise(held: string, before: Cards, now: Situation, grand: Grand
   const kinds = (mix: string) => [[...new Set(missing(mix, held))].join(""), ...(held ? [] : [solve(mix).shape])];
   const grands = GRAND_KINDS.map((kind) => GRANDS[kind].mix);
   const taken = new Set(cards.filter((mix) => mix !== null && !(grand && grands.includes(mix))).flatMap(kinds));
-  const ranked = MIXES.filter(({ mix }) => mix.length > held.length && missing(mix, held) !== null).map(({ mix, spell }) => {
+  const ranked = MIXES.filter(({ mix }) => mix.length > held.length && isUnlocked(mix, now.waves ?? Infinity) && missing(mix, held) !== null).map(({ mix, spell }) => {
     let good = Math.max(...aims.map((to) => worth(spell, to, now, foes, weight)));
     if (good > 0) { good *= 0.95 ** (mix.length + new Set(mix).size) * (before.includes(mix) ? 1.3 : 1); }
     return { mix, good };
@@ -122,9 +126,9 @@ export function createAdviser() {
   let wait = 0;
   let turns = 0;
   /** The grand spell to show: the one that brings people back when it's needed, or the next every few seconds. */
-  const feature = ({ grand, down, me }: Situation): GrandKind | null => {
+  const feature = ({ grand, down, me, waves = Infinity }: Situation): GrandKind | null => {
     if (!grand) { return null; }
-    const others = GRAND_KINDS.filter((kind) => kind !== "dawn");
+    const others = grandsFor(waves).filter((kind) => kind !== "dawn");
     return down > 0 || me.hp <= 40 ? "dawn" : others[Math.floor(turns / 4) % others.length];
   };
   const refresh = (held: string, now: Situation) => { cards = advise(held, cards, now, feature(now)); };

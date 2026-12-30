@@ -1,7 +1,8 @@
 import { Container, Graphics, Text, type Application, type FederatedPointerEvent, type Point } from "pixi.js";
+import { ALLIES, type AllyKind } from "../shared/allies.js";
 import { CAULDRON_HP, DOCK_END, WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
 import { GRANDS, GRAND_COOLDOWN, GRAND_KINDS, grandOf } from "../shared/grands.js";
-import { COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, describe, nameOf, type Element } from "../shared/spells.js";
+import { COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, describe, isUnlocked, nameOf, type Element } from "../shared/spells.js";
 import { THEMES } from "../shared/waves.js";
 import type { MyRoomState } from "../rooms/schema/MyRoomState.js";
 import { HEIGHTS } from "./actors.js";
@@ -50,6 +51,13 @@ export function sign(g: Graphics, element: string, x: number, y: number, s: numb
   } else if (element === "v") { // an eye
     g.poly([-12, 0, -6, -6, 0, -8, 6, -6, 12, 0, 6, 6, 0, 8, -6, 6].map((n, i) => n * s + (i % 2 ? y : x))).fill(color).stroke(ink);
     g.circle(x, y, 3.6 * s).fill(INK);
+  } else if (element === "t") { // a bolt
+    g.poly([2, -12, -8, 2, -1, 2, -3, 12, 8, -3, 1, -3, 6, -12].map((n, i) => n * s + (i % 2 ? y : x))).fill(color).stroke(ink);
+  } else if (element === "e") { // a mountain
+    g.poly([-11, 9, -4, -8, 0, -3, 4, -10, 11, 9].map((n, i) => n * s + (i % 2 ? y : x))).fill(color).stroke(ink);
+  } else if (element === "o") { // nothing, with a ring around it
+    g.circle(x, y, 10 * s).fill(color).stroke(ink);
+    g.circle(x, y, 5 * s).fill(0x140a33).stroke({ color: 0xcfd2ff, width: 1.8 * s });
   } else {
     g.poly([-3.5, -10, 3.5, -10, 3.5, -3.5, 10, -3.5, 10, 3.5, 3.5, 3.5, 3.5, 10, -3.5, 10, -3.5, 3.5, -10, 3.5, -10, -3.5, -3.5, -3.5].map((n, i) => n * s + (i % 2 ? y : x))).fill(color).stroke(ink);
   }
@@ -134,6 +142,9 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   let build: (() => void) | null = null;
   let builtFor = "";
   let bookOpen = false;
+  let page = 0;
+  /** How many waves our player survived, for what's still locked. */
+  let waves = 0;
   const upright = () => app.screen.width < app.screen.height * 0.8;
   const flat = () => app.screen.width > app.screen.height * 1.85 && app.screen.height < 520;
   const screenKind = () => `${upright()} ${flat()} ${device.touch}`;
@@ -154,30 +165,38 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   const board = (w: number, h: number) =>
     new Graphics().roundRect(-w / 2, -h / 2, w, h, 26).fill({ color: INK, alpha: 0.94 }).stroke({ color: 0xffc933, width: 4 });
 
-  /** Every grand spell with its mix, over a game that goes on. */
+  /** Phones show the book in parts. */
+  const PAGE = 9;
+  const pages = () => (upright() || flat() || device.touch ? Math.ceil(GRAND_KINDS.length / PAGE) : 1);
+  /** Every grand spell with its mix, over a game that goes on. Each time turns a page, and the last one closes it. */
   function toggleBook() {
-    if (bookOpen) {
+    if (bookOpen && page + 1 < pages()) { page++; } else if (bookOpen) {
       build = null;
       bookOpen = false;
       show(null, 0, 0);
       return;
     }
-    if (panel) { return; }
+    if (panel && !bookOpen) { return; }
+    if (!bookOpen) { page = 0; }
     open(() => {
       const tall = upright();
-      const columns = tall ? 1 : 2;
+      page = Math.min(page, pages() - 1);
+      const kinds = pages() > 1 ? GRAND_KINDS.slice(page * PAGE, (page + 1) * PAGE) : GRAND_KINDS;
+      const columns = tall ? 1 : pages() > 1 ? 2 : 3;
       const cell = tall ? 430 : 440;
-      const h = 100 + Math.ceil(GRAND_KINDS.length / columns) * 72;
+      const h = 100 + Math.ceil(kinds.length / columns) * 72;
       const box = new Container();
       const signs = new Graphics();
-      const title = label(38, 0xffc933, "Grand spells");
+      const title = label(38, 0xffc933, pages() > 1 ? `Grand spells ${page + 1}/${pages()}` : "Grand spells");
       title.y = -h / 2 + 6;
       const how = label(16, CREAM, `Mix one while your star is gold. It takes ${GRAND_COOLDOWN} seconds to shine again.`);
       how.y = -h / 2 + 48;
       how.scale.set(Math.min(1, (cell * columns - 30) / how.width));
       box.addChild(board(cell * columns + 10, h), signs, title, how);
-      GRAND_KINDS.forEach((kind, i) => {
-        const { mix, name, does } = GRANDS[kind];
+      kinds.forEach((kind, i) => {
+        const { mix, name } = GRANDS[kind];
+        const missing = [...new Set(mix)].filter((element) => !isUnlocked(element, waves)).map((element) => ELEMENT_RULES[element as Element]);
+        const does = missing.length > 0 ? `needs ${missing.map((each) => each.name).join(" and ")}, after ${Math.max(...missing.map((each) => each.waves))} waves` : GRANDS[kind].does;
         const left = (cell * columns) / -2 + (i % columns) * cell + 16;
         const y = -h / 2 + 105 + Math.floor(i / columns) * 72;
         [...mix].forEach((element, j) => {
@@ -187,7 +206,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
           key.position.set(left + 20 + j * 34, y + 18);
           box.addChild(key);
         });
-        const what = label(21, 0xffffff, name);
+        const what = label(21, missing.length > 0 ? 0xa593c9 : 0xffffff, name);
         const more = label(15, CREAM, does);
         for (const [text, dy] of [[what, -10], [more, 14]] as const) {
           text.anchor.set(0, 0.5);
@@ -212,7 +231,8 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       toggleBook();
       return true;
     },
-    showMenu: (message: string, onPlay: () => void) => open(() => {
+    /** `survived` is how many waves this player has behind them, as far as this browser knows. */
+    showMenu: (message: string, survived: number, onPlay: () => void) => open(() => {
       const tall = upright();
       const menu = new Container();
       const title = label(78, 0xffc933, tall ? "Oops,\nAll Wizards" : "Oops, All Wizards");
@@ -224,15 +244,18 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       back.y = tall ? 60 : 20;
       const rows = new Graphics();
       ELEMENTS.forEach((element, i) => {
-        const perRow = tall ? 4 : ELEMENTS.length;
+        const perRow = tall ? 5 : ELEMENTS.length;
+        const wide = tall ? 82 : 83;
         const row = Math.floor(i / perRow);
         const inRow = Math.min(perRow, ELEMENTS.length - row * perRow);
-        const x = ((i % perRow) - (inRow - 1) / 2) * (tall ? 102 : 116);
+        const x = ((i % perRow) - (inRow - 1) / 2) * wide;
         const y = tall ? -96 + row * 94 : -62;
         sign(rows, element, x, y, 1.7);
         const name = label(20, ELEMENT_COLORS[element], device.touch ? ELEMENT_RULES[element].name : `${ELEMENT_RULES[element].key}  ${ELEMENT_RULES[element].name}`);
         name.position.set(x, y + 34);
-        const does = label(15, CREAM, ELEMENT_RULES[element].verb);
+        const locked = !isUnlocked(element, survived);
+        const does = label(15, locked ? 0xffc933 : CREAM, locked ? `after ${ELEMENT_RULES[element].waves} waves` : ELEMENT_RULES[element].verb);
+        for (const text of [name, does]) { text.scale.set(Math.min(1, (wide - 6) / text.width)); }
         does.position.set(x, y + 58);
         menu.addChild(name, does);
       });
@@ -262,7 +285,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       }
       show(box, 640, 240);
     }),
-    showResults: (state: MyRoomState, onAgain: () => void) => open(() => {
+    showResults: (state: MyRoomState, news: string, onAgain: () => void) => open(() => {
       const won = state.phase === "won";
       const count = state.awards.length;
       const tall = upright();
@@ -273,8 +296,8 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       const box = new Container();
       const title = label(tall ? 44 : 56, won ? 0x5dff8f : 0xff6b2c, won ? "The cauldron lives!" : "The cauldron broke!");
       title.y = -h / 2 + 10;
-      const sub = label(19, CREAM, won
-        ? `All five waves,${tall ? "\n" : " "}and only some of the damage was yours`
+      const sub = label(19, news ? 0xffc933 : CREAM, news || won
+        ? news || `All five waves,${tall ? "\n" : " "}and only some of the damage was yours`
         : `You got to wave ${state.wave} of ${WAVES}.${tall ? "\n" : " "}Nobody saw who did it`);
       sub.y = -h / 2 + (tall ? 66 : 62);
       box.addChild(board(cell * columns, h), title, sub);
@@ -381,7 +404,15 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         if (spot) { bar(bars, spot.x, spot.y, monster.kind === "boss" ? 150 : 44, monster.kind === "boss" ? 16 : 9, monster.hp / full, monster.shield > 0 ? ELEMENT_COLORS.s : 0xff6b2c); }
       }
 
+      for (const [id, ally] of state.allies) {
+        const { hp } = ALLIES[ally.kind as AllyKind];
+        const at = ally.hp < hp ? place(id) : null;
+        const spot = at && toScreen(at.x, at.y + 0.35, at.z);
+        if (spot) { bar(bars, spot.x, spot.y, 44, 9, ally.hp / hp, 0x5dff8f); }
+      }
+
       const me = state.players.get(selfId);
+      waves = me?.waves ?? 0;
       edges.scale.set(ui);
       edges.position.set(left, top);
       lines.clear();
@@ -461,7 +492,12 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         if (touch) { return; }
         const kx = w - 118;
         const ky = h - 31 - (ELEMENTS.length - 1 - i) * 27;
-        sign(lines, ELEMENTS[i], kx - 18, ky, 0.9);
+        const element = ELEMENTS[i];
+        const open = isUnlocked(element, waves);
+        const left = ELEMENT_RULES[element].waves - waves;
+        key.text = `${ELEMENT_RULES[element].key}  ${open ? ELEMENT_RULES[element].name : `in ${left} wave${left === 1 ? "" : "s"}`}`;
+        key.alpha = open ? 1 : 0.6;
+        sign(lines, element, kx - 18, ky, open ? 0.9 : 0.6);
         key.anchor.set(0, 0.5);
         key.position.set(kx, ky);
       });

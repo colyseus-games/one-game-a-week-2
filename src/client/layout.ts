@@ -25,7 +25,7 @@ export function edgeLayout(width: number, height: number, touch: boolean, safe: 
   const safeW = width - safe.left - safe.right;
   const safeH = height - safe.top - safe.bottom;
   // held upright, the queue goes above the thumb controls
-  const lift = touch && width / ui < SIDEWAYS_W ? 262 : 0;
+  const lift = touch && width / ui < SIDEWAYS_W ? 300 : 0;
   if (touch && !lift) { ui = Math.min(ui, safeW / SIDEWAYS_W); }
   const h = safeH / ui;
   return { ui, left: safe.left, top: safe.top, w: safeW / ui, h, mixY: h - 63 - lift };

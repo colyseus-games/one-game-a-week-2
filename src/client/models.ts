@@ -11,6 +11,7 @@ export const ELEMENT_COLORS: Record<string, number> = Object.fromEntries(ELEMENT
 const NAMES = [
   "wizard", "bogling", "shellback", "popper", "spitter", "grumblestump", "cauldron",
   "treeA", "treeB", "rockA", "rockB", "stump", "mushroom", "bush", "grass", "lily", "log",
+  "barrel", "pillar", "wall", "hut", "bones", "toad", "chicken", "snowman", "golem",
 ] as const;
 export type ModelName = (typeof NAMES)[number];
 

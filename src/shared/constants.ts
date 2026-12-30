@@ -5,9 +5,9 @@ export const TICK_RATE = 30;
  * Meters, like everything in the simulation. The origin is the cauldron, and the state's `y` runs along the
  * 3D scene's `z`, toward the camera.
  */
-export const ISLAND_R = 15;
+export const ISLAND_R = 21;
 /** The four entrances are docks, straight out along each axis. */
-export const DOCK_END = 20;
+export const DOCK_END = 26;
 export const DOCK_HALF = 1.5;
 
 export const CAULDRON_R = 1.25;
@@ -41,12 +41,12 @@ export interface MonsterStats {
   sight: number;
 }
 export const MONSTERS: Record<MonsterKind, MonsterStats> = {
-  bogling: { hp: 30, speed: 3.2, damage: 5, radius: 0.45, push: 1, reach: 0.5, windup: 0.4, rest: 1.4, sight: 4 },
-  shellback: { hp: 90, speed: 1.5, damage: 15, radius: 0.75, push: 0.5, reach: 0.6, windup: 0.7, rest: 2, sight: 4 },
+  bogling: { hp: 30, speed: 3.6, damage: 5, radius: 0.45, push: 1, reach: 0.5, windup: 0.4, rest: 1.4, sight: 4 },
+  shellback: { hp: 90, speed: 1.9, damage: 15, radius: 0.75, push: 0.5, reach: 0.6, windup: 0.7, rest: 2, sight: 4 },
   // hits by blowing up, and by lobbing goo: see BURSTS for the damage
-  popper: { hp: 20, speed: 3.6, damage: 0, radius: 0.45, push: 1, reach: 0.6, windup: 0.9, rest: 1, sight: 5 },
-  spitter: { hp: 40, speed: 2.2, damage: 0, radius: 0.5, push: 1, reach: 6, windup: 0.7, rest: 2.4, sight: 9 },
-  boss: { hp: 700, speed: 1.3, damage: 25, radius: 1.6, push: 0.25, reach: 1.4, windup: 1, rest: 1.8, sight: 4 },
+  popper: { hp: 20, speed: 3.9, damage: 0, radius: 0.45, push: 1, reach: 0.6, windup: 0.9, rest: 1, sight: 5 },
+  spitter: { hp: 40, speed: 2.6, damage: 0, radius: 0.5, push: 1, reach: 6, windup: 0.7, rest: 2.4, sight: 9 },
+  boss: { hp: 700, speed: 1.7, damage: 25, radius: 1.6, push: 0.25, reach: 1.4, windup: 1, rest: 1.8, sight: 4 },
 };
 /** More health for the boss with every player after the first. */
 export const BOSS_HP_EACH = 300;
@@ -59,8 +59,9 @@ export const GOO_SECONDS = 1.1;
 
 /** Everything that hits a circle without being a spell somebody aimed. Negative damage heals. */
 export type BurstKind = "popper" | "goo" | "shards" | "souls" | "bang" | "flames" | "garden"
-  | "meteor" | "whirl" | "frostbite" | "deepfreeze" | "gnaw" | "crush" | "drop" | "dawn";
-export const BURSTS: Record<BurstKind, { radius: number; wizard: number; monster: number; cauldron: number; push: number }> = {
+  | "meteor" | "whirl" | "frostbite" | "deepfreeze" | "gnaw" | "crush" | "drop" | "dawn"
+  | "timber" | "rubble" | "spores" | "egg" | "snowball" | "trick" | "stomp";
+export const BURSTS: Record<BurstKind, { radius: number; wizard: number; monster: number; cauldron: number; push: number; slow?: number }> = {
   popper: { radius: 2.6, wizard: 20, monster: 40, cauldron: 15, push: 4 },
   goo: { radius: 1.5, wizard: 10, monster: 0, cauldron: 6, push: 0 },
   /** A slowed or frozen monster was beaten. */
@@ -81,6 +82,15 @@ export const BURSTS: Record<BurstKind, { radius: number; wizard: number; monster
   crush: { radius: 2.8, wizard: 20, monster: 45, cauldron: 0, push: 5 },
   drop: { radius: 4.2, wizard: 10, monster: 35, cauldron: 0, push: 0 },
   dawn: { radius: 5, wizard: -50, monster: -50, cauldron: 0, push: 0 },
+  // scenery that breaks, see src/shared/scenery.ts
+  timber: { radius: 1.8, wizard: 12, monster: 35, cauldron: 0, push: 2 },
+  rubble: { radius: 2.2, wizard: 4, monster: 15, cauldron: 0, push: 2 },
+  spores: { radius: 3, wizard: -20, monster: 0, cauldron: 0, push: 4 },
+  // what summoned friends do, see src/shared/allies.ts
+  egg: { radius: 1.6, wizard: 5, monster: 16, cauldron: 0, push: 1 },
+  snowball: { radius: 1.1, wizard: 2, monster: 10, cauldron: 0, push: 0.6, slow: 1.5 },
+  trick: { radius: 1.1, wizard: 3, monster: 12, cauldron: 0, push: 0 },
+  stomp: { radius: 2.6, wizard: 4, monster: 18, cauldron: 0, push: 3 },
 };
 /** These go on for a while, and are only worth telling when they do something. */
 export const TICKING: BurstKind[] = ["flames", "garden", "frostbite", "gnaw", "whirl"];
@@ -96,15 +106,3 @@ export const STAR_SECONDS = 15;
 export const STAR_RADIUS = 1.2;
 /** Monsters see an illusion from further away, and go for it first. */
 export const DECOY_RANGE = 7;
-
-/** Solid scenery: round, and off the straight paths from the docks. */
-export const OBSTACLES: { x: number; y: number; r: number; model: string; turn: number }[] = [
-  { x: 8.8, y: -8.6, r: 0.6, model: "treeA", turn: 0.4 },
-  { x: -9.6, y: -7.6, r: 0.6, model: "treeB", turn: 2 },
-  { x: -10.4, y: 6.4, r: 0.6, model: "treeA", turn: 4 },
-  { x: 6.2, y: -4.6, r: 1, model: "rockA", turn: 1 },
-  { x: -5.2, y: 7, r: 1, model: "rockB", turn: 2.6 },
-  { x: -6.4, y: -4.4, r: 0.7, model: "stump", turn: 0 },
-  { x: 7.4, y: 6.2, r: 0.75, model: "mushroom", turn: 0.7 },
-  { x: 3.6, y: 10.6, r: 0.7, model: "stump", turn: 1.9 },
-];

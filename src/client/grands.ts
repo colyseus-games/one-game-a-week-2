@@ -1,5 +1,6 @@
 import { CylinderGeometry, IcosahedronGeometry, Mesh3D, type Container3D } from "@pixi/3d";
 import type { GrandEvent, ZapEvent } from "../rooms/grands.js";
+import { isSummon } from "../shared/allies.js";
 import { BEAM_HALF, GRANDS, GRAND_KINDS, type GrandKind } from "../shared/grands.js";
 import type { Effects } from "./effects.js";
 import { ELEMENT_COLORS, INK, glow, toon } from "./models.js";
@@ -11,6 +12,7 @@ export const isGrand = (kind: string): kind is GrandKind => kind in GRANDS;
 const LOOKS = Object.fromEntries(GRAND_KINDS.map((kind) => [kind, lookOf(GRANDS[kind].mix)])) as Record<GrandKind, Look>;
 LOOKS.float = lookOf("vvl");
 LOOKS.beam = { style: 0, deep: 0xff8a1e, main: 0xffd23f, light: 0xffffff, second: ELEMENT_COLORS.l };
+LOOKS.nothing = LOOKS.portal = lookOf("ooo");
 LOOKS.dawn = { style: 3, deep: 0xffa52e, main: 0xffd95a, light: 0xffffff, second: ELEMENT_COLORS.l };
 const BOLT: Look = plainLook(0xffe94a, "w");
 const EMBERS: Look = { style: 0, deep: 0x4a2030, main: 0x9c3322, light: 0xff9a3c };
@@ -20,13 +22,13 @@ const DARK: Look = { style: 5, deep: 0x0c0618, main: 0x1a0c33, light: 0x4a1f99 }
 /** Where the beam starts: the caster as drawn, not as the server saw them last. */
 export type Aim = (id: string) => { x: number; z: number; angle: number } | null;
 interface Running { kind: GrandKind; by: string; x: number; z: number; age: number; next: number; pieces: Piece[]; cloud?: Cloud; }
-type Cloud = ReturnType<typeof makeCloud>;
+interface Cloud { kick: number; move(x: number, z: number, age: number, dt: number): void; destroy(): void; }
 
 const lump = new IcosahedronGeometry({ radius: 1, detail: 3 });
 const stick = new CylinderGeometry({ radiusTop: 1, radiusBottom: 1, height: 1, radialSegments: 8 });
 
 /** A small thundercloud that has had enough. */
-function makeCloud(root: Container3D) {
+function makeCloud(root: Container3D): Cloud {
   const wool = toon(0x7d72a8);
   const eye = glow(0xffe94a);
   const ink = glow(INK);
@@ -55,6 +57,32 @@ function makeCloud(root: Container3D) {
     destroy() {
       for (const { mesh } of parts) { mesh.destroy(); }
       for (const material of [wool, eye, ink]) { material.destroy(); }
+    },
+  };
+}
+
+const cone = new CylinderGeometry({ radiusTop: 0.55, radiusBottom: 1.9, height: 2, radialSegments: 14 });
+/** It comes out of the ground already angry. */
+function makeVolcano(root: Container3D): Cloud {
+  const rock = toon(0x7c4d33);
+  const lava = glow(0xff6b2c);
+  const hot = glow(0xffe066);
+  const add = (geometry: any, material: any, y: number, w: number, h: number) => ({ y, w, h, mesh: new Mesh3D({ geometry, material, castShadow: true, receiveShadow: false, parent: root }) });
+  const parts = [add(cone, rock, 0.95, 1, 1), add(lump, lava, 1.95, 0.6, 0.26), add(lump, hot, 2.05, 0.34, 0.24)];
+  return {
+    kick: 0,
+    move(x, z, age, dt) {
+      this.kick = Math.max(0, this.kick - dt * 5);
+      const grown = Math.min(1, age * 3);
+      const swell = 1 + Math.sin(age * 22) * 0.04 + this.kick * 0.2;
+      for (const { mesh, y, w, h } of parts) {
+        mesh.position.set(x, y * grown, z);
+        mesh.scale.set(w * swell, Math.max(0.01, (h * grown) / swell), w * swell);
+      }
+    },
+    destroy() {
+      for (const { mesh } of parts) { mesh.destroy(); }
+      for (const material of [rock, lava, hot]) { material.destroy(); }
     },
   };
 }
@@ -95,6 +123,19 @@ export function createGrandEffects(root: Container3D, pieces: Pieces, effects: P
     float: (x, z, r, look) => [
       add("disc", look, { x, y: 0.05, z, w: r, swirl: 2, flow: 0.5, fade: 0.8, order: 1, play: settle }),
       add("column", look, { x, z, w: r * 0.96, h: 3.6, flow: 2.5, fade: 0.42, rough: 1.2, erode: 0.12, ink: 0.4, order: 4, play: settle }),
+    ],
+    // these are friends, not places
+    bones: () => [], toad: () => [], chicken: () => [], snowmen: () => [], clones: () => [], golem: () => [],
+    strikes: (x, z, r, look) => [add("disc", look, { x, y: 0.045, z, w: r, flow: 0, fade: 0.3, rough: 1.4, erode: 0.45, order: 1, play: settle })],
+    volcano: (x, z, _r, look) => [add("disc", look, { x, y: 0.05, z, w: 2.8, flow: 0.6, rough: 1.2, erode: 0.15, order: 1, play: settle })],
+    portal: (x, z, r, look) => [
+      add("disc", look, { x, y: 0.05, z, w: r, swirl: 9, rough: 0.5, order: 1, play: settle }),
+      add("column", look, { x, z, w: r * 0.95, h: 3, flow: -4, fade: 0.55, rough: 1, erode: 0.1, order: 4, play: settle }),
+    ],
+    nothing: (x, z, r, look) => [
+      add("disc", look, { x, y: 0.05, z, w: r, swirl: 7, rough: 1, erode: 0.2, fade: 0.8, order: 1, play: settle }),
+      add("blob", DARK, { x, y: 1.1, z, w: 0.1, wobble: 0.06, order: 4, play: (_t, piece) => piece.size(1.15 * ease(Math.min(1, piece.age * 1.5)) + Math.sin(piece.age * 14) * 0.05) }),
+      add("shell", look, { x, y: 1.1, z, w: 1.5, glow: 0.15, wobble: 0.08, order: 3, play: (_t, piece) => piece.size(1.9 - ((piece.age * 1.2) % 1) * 0.6) }),
     ],
   };
 
@@ -143,13 +184,15 @@ export function createGrandEffects(root: Container3D, pieces: Pieces, effects: P
       }
     }
     if (kind === "cloud") { effects.puff(ELEMENT_COLORS.w, x + between(-1.2, 1.2), 2.5, z + between(-0.6, 0.6), 0.08, 0.35, 0, -7, 0); }
-    if (kind === "abyss") {
+    if (kind === "volcano") { effects.puff([0xff6b2c, GOLD, 0x6a4a5c][Math.floor(Math.random() * 3)], x, 2.1, z, between(0.12, 0.26), 0.8, between(-2, 2), between(3, 6), between(-2, 2), 8); }
+    if (kind === "abyss" || kind === "nothing" || kind === "portal") {
       const [ox, oz] = [Math.cos(angle) * radius, Math.sin(angle) * radius];
       effects.puff(Math.random() < 0.6 ? ELEMENT_COLORS.d : ELEMENT_COLORS.v, x + ox, 0.4, z + oz, between(0.1, 0.24), 0.55, -ox * 1.7 - oz * 0.6, 1.5, -oz * 1.7 + ox * 0.6);
     }
     if (kind === "float") { effects.puff(Math.random() < 0.6 ? ELEMENT_COLORS.v : ELEMENT_COLORS.l, px, 0.1, pz, between(0.08, 0.2), 1, 0, between(2, 4), 0); }
   }
-  const PACE: Record<GrandKind, number> = { hail: 0.06, twister: 0.03, blizzard: 0.03, cloud: 0.05, abyss: 0.03, dawn: 1, beam: 0.03, float: 0.05 };
+  const PACE: Record<GrandKind, number> = { hail: 0.06, twister: 0.03, blizzard: 0.03, cloud: 0.05, abyss: 0.03, dawn: 1, beam: 0.03, float: 0.05,
+    bones: 1, toad: 1, chicken: 1, snowmen: 1, clones: 1, golem: 1, strikes: 1, volcano: 0.05, portal: 0.03, nothing: 0.03 };
 
   return {
     /** Someone cast one: a flourish that says so. */
@@ -158,6 +201,13 @@ export function createGrandEffects(root: Container3D, pieces: Pieces, effects: P
       if (from) {
         add("column", { ...plainLook(GOLD, "l"), light: 0xffffff }, { x: from.x, z: from.z, w: 1.1, h: 3.2, life: 0.6, flow: 5 });
         effects.burst(GOLD, from.x, from.z, 8, 4, 0.16, 1.2);
+      }
+      if (isSummon(kind)) {
+        // a ring on the ground that somebody climbs out of
+        const look = LOOKS[kind];
+        add("disc", look, { x, y: 0.05, z, w: radius * 1.4, life: 1.1, swirl: 5, order: 1 });
+        add("column", look, { x, z, w: radius, h: 2.6, life: 0.7, flow: 4, rough: 0.9, order: 4 });
+        effects.burst(CREAM, x, z, 14, 4, 0.3, 0.6);
       }
       if (kind !== "dawn") { return; }
       // the sun comes up, right here
@@ -180,7 +230,7 @@ export function createGrandEffects(root: Container3D, pieces: Pieces, effects: P
       }
     },
     start(id: string, kind: GrandKind, by: string, x: number, z: number, r: number) {
-      running.set(id, { kind, by, x, z, age: 0, next: 0, pieces: START[kind](x, z, r, LOOKS[kind]), cloud: kind === "cloud" ? makeCloud(root) : undefined });
+      running.set(id, { kind, by, x, z, age: 0, next: 0, pieces: START[kind](x, z, r, LOOKS[kind]), cloud: kind === "cloud" ? makeCloud(root) : kind === "volcano" ? makeVolcano(root) : undefined });
     },
     /** They move, some of them. */
     move(id: string, x: number, z: number) {
@@ -197,15 +247,15 @@ export function createGrandEffects(root: Container3D, pieces: Pieces, effects: P
         effects.burst(CREAM, spell.x, spell.z, 12, 3, 0.4, 3);
       }
     },
-    zap({ points }: ZapEvent) {
+    zap({ points, sky }: ZapEvent) {
       for (const spell of running.values()) {
         if (spell.cloud && Math.hypot(spell.x - points[0][0], spell.z - points[0][1]) < 1.5) { spell.cloud.kick = 1; }
       }
       points.slice(1).forEach(([x, z], i) => {
         const [fx, fz] = points[i];
         // the first one comes down from the cloud, the others jump along the ground
-        const [from, to] = [{ x: fx, y: i === 0 ? 2.7 : 0.7, z: fz }, { x, y: 0.5, z }];
-        const count = i === 0 ? 6 : 4;
+        const [from, to] = [{ x: fx, y: i === 0 && sky ? 2.7 : 0.7, z: fz }, { x, y: 0.5, z }];
+        const count = i === 0 && sky ? 6 : 4;
         let last = from;
         for (let j = 1; j <= count; j++) {
           const t = j / count;

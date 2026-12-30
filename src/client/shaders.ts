@@ -73,7 +73,17 @@ float spellPattern(vec2 p, float style, float t) {
     float warp = spellFbm(p * 0.8 + t * 0.6);
     return smoothstep(0.25, 0.8, spellFbm(vec2(p.x * 0.7 + warp * 3.0, p.y * 1.3 - warp * 2.0 + t)));
   }
-  return 0.5 + 0.48 * sin(p.x * 3.0 + spellFbm(p * 0.7 + t * 0.4) * 5.0 + t * 4.0);
+  if (style < 6.5) { return 0.5 + 0.48 * sin(p.x * 3.0 + spellFbm(p * 0.7 + t * 0.4) * 5.0 + t * 4.0); }
+  if (style < 7.5) {
+    float vein = abs(spellFbm(p * 1.1 + vec2(floor(t * 11.0) * 3.7, 0.0)) - 0.5);
+    return 1.0 - smoothstep(0.01, 0.13, vein) * 0.75;
+  }
+  if (style < 8.5) {
+    vec2 c = spellCells(p * 0.95, 1.0);
+    return smoothstep(0.03, 0.12, c.y - c.x) * (0.42 + 0.42 * spellNoise(floor(p * 2.4) * 1.7));
+  }
+  vec2 c = spellCells(p * 1.5 + vec2(t * 0.25, 0.0), t * 0.4);
+  return (1.0 - smoothstep(0.05, 0.17, c.x)) + spellFbm(p * 0.7 - t * 0.5) * 0.5;
 }
 `;
 
@@ -201,10 +211,11 @@ function blend(from: number, to: number, share: number) {
   return part(16) | part(8) | part(0);
 }
 /** The pattern of each element, and its tones where lighter and darker aren't enough. A new element gets fire's. */
-const STYLES: Record<string, number> = { f: 0, w: 1, i: 2, l: 3, s: 4, d: 5, v: 6 };
+const STYLES: Record<string, number> = { f: 0, w: 1, i: 2, l: 3, s: 4, d: 5, v: 6, t: 7, e: 8, o: 9 };
 const TONES: Record<string, [deep: number, light: number]> = {
   f: [0xd8301e, 0xffe066], w: [0x1b5fd0, 0xd4f5ff], i: [0x6cc4f0, 0xffffff], l: [0x21b866, 0xf6ffc2],
   s: [0xe8920e, 0xfffbd8], d: [0x43198c, 0xe9ccff], v: [0xc944b4, 0xfff0a8],
+  t: [0xe0a010, 0xffffff], e: [0x6e4335, 0xe8b87a], o: [0x140a33, 0xcfd2ff],
 };
 
 export interface Look { style: number; deep: number; main: number; light: number; second?: number; third?: number; }

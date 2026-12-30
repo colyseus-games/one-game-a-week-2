@@ -1,4 +1,5 @@
-import { FlatMaterial, Geometry3D, IcosahedronGeometry, Mesh3D, type BaseMaterial3D, type Container3D } from "@pixi/3d";
+import { CylinderGeometry, FlatMaterial, Geometry3D, IcosahedronGeometry, Mesh3D, type BaseMaterial3D, type Container3D } from "@pixi/3d";
+import type { ActEvent } from "../rooms/allies.js";
 import { DOCK_END, DOCK_HALF, ISLAND_R, SLAM_RADIUS } from "../shared/constants.js";
 import {
   ELEMENTS, ELEMENT_RULES, FANS, ICE_RADIUS, JET_HALF, JET_LENGTH, RADIUS, SELF_RADIUS, STEAM_RADIUS, fromCaster, solve, type Placed, type Shape,
@@ -6,7 +7,7 @@ import {
 import type { BoomEvent, CastEvent, ShotEvent, ThreatEvent } from "../rooms/MyRoom.js";
 import { BEAM_HALF, GRANDS, type GrandKind } from "../shared/grands.js";
 import { createGrandEffects, isGrand, type Aim } from "./grands.js";
-import { ELEMENT_COLORS, glow } from "./models.js";
+import { ELEMENT_COLORS, ROBES, glow } from "./models.js";
 import { createPreparations } from "./prepare.js";
 import { SWAMP_Y } from "./scene.js";
 import { createPieces, lookOf, plainLook, type Look, type Piece } from "./shaders.js";
@@ -32,6 +33,13 @@ const BOOMS: Record<BoomEvent["kind"], { ground: number; bits: number[]; look?: 
   crush: { ground: ELEMENT_COLORS.d, bits: [ELEMENT_COLORS.d, ELEMENT_COLORS.v, 0xf4f1e8], look: lookOf("ddv") },
   drop: { ground: ELEMENT_COLORS.v, bits: [ELEMENT_COLORS.v, 0xcfa069, 0xf4f1e8], look: lookOf("vvl") },
   dawn: { ground: 0, bits: [] },
+  timber: { ground: 0, bits: [0xcfa069, 0xe0a458] },
+  rubble: { ground: 0, bits: [0xb3afcb, 0xcfa069] },
+  spores: { ground: ELEMENT_COLORS.l, bits: [ELEMENT_COLORS.l, 0xff5fa2, 0xf4f1e8], look: lookOf("lv") },
+  egg: { ground: 0xff6b2c, bits: [0xff6b2c, GOLD], look: lookOf("f") },
+  snowball: { ground: 0, bits: [0xffffff, ELEMENT_COLORS.i] },
+  trick: { ground: 0, bits: [ELEMENT_COLORS.v, 0x8e44ec, GOLD] },
+  stomp: { ground: 0xcfa069, bits: [0xb3afcb, 0xcfa069], look: plainLook(0xcfa069) },
   bonk: { ground: 0, bits: [0xffffff, GOLD] },
   bounce: { ground: 0, bits: [ELEMENT_COLORS.s, 0xffffff] },
 };
@@ -58,6 +66,9 @@ const FOOTPRINTS: Record<Shape | "self", Geometry3D> = {
   ring: disc(RADIUS.ring),
   dome: disc(RADIUS.dome),
   mirage: disc(RADIUS.mirage),
+  bolt: disc(RADIUS.bolt),
+  slide: disc(RADIUS.slide),
+  well: disc(RADIUS.well),
   blast: disc(RADIUS.blast),
   self: disc(SELF_RADIUS),
   jet: flat([[0, -JET_HALF], [JET_LENGTH, -JET_HALF], [JET_LENGTH, JET_HALF], [0, JET_HALF]]),
@@ -77,6 +88,7 @@ interface Fade {
   size: number; from: number;
 }
 interface Shot { event: ShotEvent; gone: number; total: number; trail: number; pieces: Piece[]; }
+interface Lob { mesh: Mesh3D; event: ActEvent; from: { x: number; y: number; z: number }; color: number; age: number; tongue: boolean; }
 interface Threat { rock?: Piece[]; ring: Mesh3D; fill: Mesh3D; materials: FlatMaterial[]; goo: Mesh3D | null; event: ThreatEvent; from: { x: number; z: number }; age: number; }
 
 /** A chunky star standing on its tip, 1 m from the middle to its points. */
@@ -105,6 +117,8 @@ export function createEffects(root: Container3D) {
   const shots = new Map<number, Shot>();
   const zones = new Map<string, { kind: string; x: number; y: number; r: number; mesh?: Mesh3D; ground?: Piece[]; next: number }>();
   const threats: Threat[] = [];
+  const lobs: Lob[] = [];
+  const cord = new CylinderGeometry({ radiusTop: 0.13, radiusBottom: 0.13, height: 1, radialSegments: 8 });
   const landings = [0, 1, 2, 3].map((dock) => {
     const material = new FlatMaterial({ baseColor: DANGER, alphaMode: "blend", alpha: 0.5 });
     const mesh = new Mesh3D({ geometry: LANDING, material, castShadow: false, receiveShadow: false, renderOrder: 1, position: { x: 0, y: 0.06, z: 0 }, parent: root });
@@ -217,7 +231,19 @@ export function createEffects(root: Container3D) {
         piece.size(grown, grown * 0.8, grown);
         piece.set({ erode: rise(t, 0.3) });
       } });
-    } else { explode(look, x, z, r, 0.45 + size * 0.1); }
+    } else if (shape === "well") {
+      // everything runs toward the middle, and the middle closes
+      add("disc", look, { x, y: 0.06, z, w: r, life: 0.8, swirl: 7, flow: -2, rough: 0.8, order: 1, play: (t, piece) => piece.set({ grow: 1 - 0.75 * rise(t, 0.15), erode: rise(t, 0.6) }) });
+      add("blob", look, { x, y: 1, z, w: 0.1, life: 0.75, wobble: 0.07, order: 4, play: (t, piece) => piece.size(0.75 * size * Math.sin(Math.min(1, t * 1.05) * Math.PI) + 0.01) });
+      add("shell", look, { x, y: 1, z, w: r, life: 0.6, order: 3, play: (t, piece) => { piece.size(r * (1 - ease(t) * 0.9)); piece.set({ erode: rise(t, 0.5) }); } });
+      for (let i = 0; i < 12; i++) {
+        const turn = (i / 12) * Math.PI * 2;
+        puff(look.light, x + Math.cos(turn) * r, 0.5, z + Math.sin(turn) * r, 0.16, 0.45, -Math.cos(turn) * r * 2, 1.2, -Math.sin(turn) * r * 2);
+      }
+    } else {
+      if (shape === "bolt") { grands.zap({ sky: true, points: [[x + 0.8, z], [x, z]], hits: [] }); }
+      explode(look, x, z, r, 0.45 + size * 0.1);
+    }
   }
 
   const aim = footprint("self", 0xffffff, 0.3);
@@ -298,6 +324,17 @@ export function createEffects(root: Container3D) {
       if (kind === "souls") { for (let i = 0; i < 5; i++) { puff(0xf4f1e8, x + between(-0.5, 0.5), 0.5, y + between(-0.5, 0.5), 0.3, 0.9, 0, 3.5, 0); } }
       if (hits.length > 2 && ground) { burst(0xffffff, x, y, 6, 8, 0.2, 1); }
     },
+    /** A summoned friend throws something, or licks somebody. */
+    act(event: ActEvent, from: { x: number; y: number; z: number }, robe: number) {
+      const { kind } = event;
+      if (kind === "bones" || kind === "golem") { return; }
+      const tongue = kind === "toad";
+      const color = tongue ? 0xff5fa2 : kind === "snowmen" ? 0xffffff : kind === "chicken" ? 0xffc933 : ROBES[robe];
+      const mesh = new Mesh3D({ geometry: tongue ? cord : lump, material: paint(color), castShadow: false, receiveShadow: false, parent: root });
+      const size = kind === "chicken" ? 0.26 : 0.2;
+      if (!tongue) { mesh.scale.set(size, kind === "chicken" ? 0.34 : size, size); }
+      lobs.push({ mesh, event, from: { ...from }, color, age: 0, tongue });
+    },
     /** Something is about to land: the circle fills up until it does. */
     threat(event: ThreatEvent, from: { x: number; z: number }) {
       const size = event.r / SELF_RADIUS;
@@ -306,8 +343,10 @@ export function createEffects(root: Container3D) {
       for (const { mesh } of [ring, fill]) { mesh.position.set(event.x, 0.06, event.y); }
       ring.mesh.scale.set(size, 1, size);
       fill.mesh.scale.set(0.01, 1, 0.01);
-      const goo = event.kind === "goo" ? new Mesh3D({ geometry: lump, material: paint(GOO), castShadow: true, parent: root }) : null;
-      goo?.scale.set(0.35, 0.35, 0.35);
+      if (event.from) { from = { x: event.from.x, z: event.from.y }; }
+      const goo = event.kind === "goo" || event.kind === "lava" ? new Mesh3D({ geometry: lump, material: paint(event.kind === "goo" ? GOO : 0xff6b2c), castShadow: true, parent: root }) : null;
+      const lobbed = event.kind === "lava" ? 0.5 : 0.35;
+      goo?.scale.set(lobbed, lobbed, lobbed);
       goo?.position.set(from.x, 1, from.z);
       const rock = event.kind === "meteor" ? [
         add("blob", BOOMS.meteor.look, { x: event.x, y: 20, z: event.y, w: 0.62, wobble: 0.07, order: 5 }),
@@ -391,6 +430,28 @@ export function createEffects(root: Container3D) {
       preparations.update(dt, aimOf(me));
       pieces.update(dt);
       grands.update(dt, aimOf);
+      for (let i = lobs.length - 1; i >= 0; i--) {
+        const { mesh, event, from, color, tongue } = lobs[i];
+        lobs[i].age += dt;
+        const t = lobs[i].age / (tongue ? 0.4 : event.seconds);
+        if (t >= 1) {
+          mesh.destroy();
+          lobs.splice(i, 1);
+          continue;
+        }
+        if (tongue) {
+          // out and back in
+          const [dx, dz] = [event.x - from.x, event.y - from.z];
+          const long = Math.max(0.05, Math.hypot(dx, dz) * Math.sin(t * Math.PI));
+          const turn = Math.atan2(dz, dx);
+          mesh.position.set(from.x + (Math.cos(turn) * long) / 2, 0.85, from.z + (Math.sin(turn) * long) / 2);
+          mesh.rotation.set(0, -turn, Math.PI / 2);
+          mesh.scale.set(1, long, 1);
+          continue;
+        }
+        mesh.position.set(from.x + (event.x - from.x) * t, from.y * (1 - t) + 0.3 + 5 * t * (1 - t) * (event.kind === "chicken" ? 0 : 1), from.z + (event.y - from.z) * t);
+        if (Math.random() < dt * 30) { puff(color, mesh.position.x, mesh.position.y, mesh.position.z, 0.1, 0.3); }
+      }
       for (let i = threats.length - 1; i >= 0; i--) {
         const threat = threats[i];
         threat.age += dt;

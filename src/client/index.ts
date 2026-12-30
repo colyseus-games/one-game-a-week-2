@@ -1,23 +1,27 @@
 import { ColyseusSDK, Callbacks } from "@colyseus/sdk";
 import { Predict } from "@colyseus/sdk/predict";
 import type { default as server } from "../app.config.js";
+import type { ActEvent } from "../rooms/allies.js";
 import type { GrandEvent, ZapEvent } from "../rooms/grands.js";
-import type { BoomEvent, CastEvent, Hit, ShotEvent, StrikeEvent, ThreatEvent } from "../rooms/MyRoom.js";
+import type { BoomEvent, BreakEvent, CastEvent, Hit, ShotEvent, StrikeEvent, ThreatEvent } from "../rooms/MyRoom.js";
 import type { MoveInput } from "../rooms/schema/MyRoomState.js";
 import { DOCK_END, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
 import { GRANDS, grandOf, placeGrand } from "../shared/grands.js";
-import { onLand, stepWizard } from "../shared/movement.js";
-import { AIM_RANGE, COOLDOWN, WILD_COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, RADIUS, place, solve } from "../shared/spells.js";
+import { stepWizard } from "../shared/movement.js";
+import { AIM_RANGE, COOLDOWN, WILD_COOLDOWN, ELEMENTS, ELEMENT_RULES, type Element, MAX_MIX, RADIUS, fromCaster, isUnlocked, place, solve } from "../shared/spells.js";
+import type { AllyKind } from "../shared/allies.js";
+import { SCENERY, PROPS, type PropKind } from "../shared/scenery.js";
 import { THEMES } from "../shared/waves.js";
 import { createAccount } from "./account.js";
 import { createAdviser } from "./advice.js";
-import { createMonster, createWizard, type MonsterActor, type WizardActor } from "./actors.js";
+import { createFriend, createMonster, createWizard, type FriendActor, type MonsterActor, type WizardActor } from "./actors.js";
 import { device } from "./device.js";
 import { createEffects } from "./effects.js";
 import { endpoint, markConnected } from "./endpoint.js";
 import { createHud, loadFont } from "./hud.js";
 import { ELEMENT_COLORS, loadModels } from "./models.js";
 import { createScene, type GameScene } from "./scene.js";
+import { createScenery, landed, solids, type Scenery } from "./scenery.js";
 import { createTouch, type Offset } from "./touch.js";
 import { createSounds, type SoundName } from "./sounds.js";
 import { warmUp } from "./warmup.js";
@@ -37,6 +41,10 @@ addEventListener("keydown", (e) => held.add(e.code));
 addEventListener("keyup", (e) => held.delete(e.code));
 addEventListener("blur", () => held.clear());
 
+/** Only for the menu, before there's a room to say it. */
+const WAVES_KEY = "waves";
+const survivedBefore = () => { try { return Number(localStorage.getItem(WAVES_KEY)) || 0; } catch { return 0; } };
+
 /** Opposite keys cancel out, so the axis is always exactly -1, 0 or 1. */
 function axis(negative: string[], positive: string[]): -1 | 0 | 1 {
   const back = negative.some((k) => held.has(k));
@@ -51,6 +59,8 @@ async function main() {
   const scene = await createScene();
   scene.update(0, 0, 0); // points the camera
   warmUp(scene);
+  const scenery = createScenery(scene.view.root);
+  SCENERY.forEach(([kind, x, y, turn], i) => scenery.add(`menu ${i}`, kind, x, y, PROPS[kind].r, turn, PROPS[kind].hp, true));
   const hud = createHud(scene.app, scene.toScreen);
   let started = false;
 
@@ -82,21 +92,21 @@ async function main() {
     accountButton.hidden = true;
     hud.showMessage("Putting on hats…");
     try {
-      await play(scene, hud, idle);
+      await play(scene, scenery, hud, idle);
     } catch (e) {
       console.error(e);
       started = false;
       showAccount();
-      hud.showMenu("Couldn't reach the swamp. Try again in a moment.", start);
+      hud.showMenu("Couldn't reach the swamp. Try again in a moment.", survivedBefore(), start);
     }
   };
   const onEnter = (e: KeyboardEvent) => { if (e.code === "Enter" && e.target !== accountButton) { start(); } };
   addEventListener("keydown", onEnter);
-  hud.showMenu("", start);
+  hud.showMenu("", survivedBefore(), start);
   document.documentElement.dataset.menu = "true"; // for the smoke test
 }
 
-async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: () => void) {
+async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof createHud>, idle: () => void) {
   const room = await client.joinOrCreate("my_room", { key: account.key });
   const { state } = room;
   const effects = createEffects(scene.view.root);
@@ -106,22 +116,32 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   const decoys = new Map<string, WizardActor>();
   /** Beaten monsters that are still falling. */
   const falling = new Set<MonsterActor>();
+  const friends = new Map<string, FriendActor>();
+  /** Friends on their way out. */
+  const leavingFriends = new Set<FriendActor>();
 
   // Others are interpolated between snapshots, only the wizard we steer is predicted.
   const predict = Predict.get(room);
   predict.attachAll("players", { mode: "lerp", fields: ["x", "y"], smoothMs: 65, snap: 4 });
   predict.attachAll("players", { mode: "lerp", fields: ["aim"], angle: true });
   predict.attachAll("zones", { mode: "lerp", fields: ["x", "y"], smoothMs: 65 });
-  predict.attachAll("monsters", { mode: "lerp", fields: ["x", "y"], smoothMs: 65 });
+  predict.attachAll("monsters", { mode: "lerp", fields: ["x", "y"], smoothMs: 65, snap: 6 });
+  predict.attachAll("allies", { mode: "lerp", fields: ["x", "y"], smoothMs: 65 });
   const input = room.input<MoveInput>({ mode: "reliable" });
 
   // messages can arrive before the first state has drawn anything
-  const whereIs = (id: string) => wizards.get(id) ?? monsters.get(id) ?? decoys.get(id);
-  const showHits = (hits: Hit[]) => {
+  const whereIs = (id: string) => wizards.get(id) ?? monsters.get(id) ?? decoys.get(id) ?? friends.get(id);
+  /** `from` is the middle of it, or the way it went. */
+  const showHits = (hits: Hit[], from?: { x: number; z: number } | { angle: number }) => {
     for (const [id, health, push, soaked] of hits) {
       const actor = whereIs(id);
       if (!actor) { continue; }
       actor.squash(health < 0 ? 9 : 5);
+      if (from && (push > 0 || health < 0)) {
+        const [dx, dz] = "angle" in from ? [Math.cos(from.angle), Math.sin(from.angle)] : [actor.x - from.x, actor.z - from.z];
+        const far = Math.hypot(dx, dz);
+        if (far > 0.05) { actor.struck(dx / far, dz / far, push + Math.min(6, -Math.min(0, health) / 9)); }
+      }
       if (push > 0) { actor.hop(push); }
       const at = { x: actor.x, z: actor.z };
       if (health < 0) { sounds.play(wizards.has(id) ? "ouch" : "hit", at, { gain: Math.min(1.2, 0.6 - health / 60) }); }
@@ -142,14 +162,15 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     sounds.cast(event);
     if (event.shape !== "ball" || event.self) { thrown(event.by, event.mix, event.self); } // balls were thrown before
     const { oops, size } = solve(event.mix);
-    showHits(event.hits);
+    showHits(event.hits, fromCaster(event.shape) || event.self ? { angle: event.angle } : { x: event.cx, z: event.cy });
+    if (event.by === room.sessionId && event.self && event.mix.includes("o")) { sounds.play("blink", { x: event.x, z: event.y }); }
     if (event.by === room.sessionId && size > 1) { scene.shake((size - 1) * 0.9); }
     if (oops) { hud.float("OOPS!", 0xff5fa2, event.cx, 1.5, event.cy, 44); }
   });
   room.onMessage("boom", (event: BoomEvent) => {
     effects.boom(event);
     sounds.boom(event);
-    showHits(event.hits);
+    showHits(event.hits, { x: event.x, z: event.y });
     if (event.kind === "bonk") { hud.float("Bonk!", 0xffc933, event.x, 1.8, event.y, 26); }
     if (event.kind === "bounce") { hud.float("Boing!", ELEMENT_COLORS.s, event.x, 1.8, event.y, 26); }
     if ((event.kind === "popper" || event.kind === "meteor") && Math.hypot(event.x - me.x, event.y - me.z) < 10) { scene.shake(0.45); }
@@ -166,7 +187,23 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   room.onMessage("zap", (event: ZapEvent) => {
     effects.zap(event);
     sounds.zap(event);
-    showHits(event.hits);
+    showHits(event.hits, { x: event.points[0][0], z: event.points[0][1] });
+  });
+  room.onMessage("break", (event: BreakEvent) => {
+    scenery.broken(event, effects);
+    sounds.broken(event);
+    if (Math.hypot(event.x - me.x, event.y - me.z) < 8) { scene.shake(event.kind === "hut" ? 0.6 : 0.3); }
+  });
+  room.onMessage("act", (event: ActEvent) => {
+    const friend = friends.get(event.id);
+    if (!friend) { return; }
+    const from = { x: friend.x, y: friend.kind === "chicken" ? 2.2 : 1.1, z: friend.z };
+    if (event.kind !== "chicken") {
+      friend.lookAt(event.x, event.y);
+      friend.jab();
+    }
+    effects.act(event, from, state.allies.get(event.id)?.robe ?? 0);
+    sounds.act(event, from);
   });
   room.onMessage("ray", (hits: Hit[]) => showHits(hits));
   room.onMessage("threat", (event: ThreatEvent) => {
@@ -226,7 +263,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   predict.reconciler(self, {
     input,
     fields: ["x", "y", "vx", "vy", "kx", "ky", "slow", "frozen", "dizzy", "ice", "alive"],
-    step: (ctx, predicted, command) => stepWizard(predicted, command, ctx.dt),
+    step: (ctx, predicted, command) => stepWizard(predicted, command, ctx.dt, solids),
     smoothMs: 80,
     snap: 4,
   });
@@ -236,7 +273,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   const down = new Set<string>();
   const winding = new Set<string>();
   /** Those who go over the edge take a moment to reach the swamp. */
-  const fell = (x: number, z: number, name: SoundName) => sounds.play(onLand(x, z) ? name : "splash", { x, z }, { delay: onLand(x, z) ? 0 : 0.5 });
+  const fell = (x: number, z: number, name: SoundName) => sounds.play(landed(x, z) ? name : "splash", { x, z }, { delay: landed(x, z) ? 0 : 0.5 });
   callbacks.onAdd("players", (player, id) => {
     wizards.set(id, createWizard(scene.view.root, player.robe));
     hud.addName(id, player.name);
@@ -262,6 +299,19 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     actor.beaten(effects);
     falling.add(actor);
   });
+  scenery.clear(); // it was only there for the menu
+  let arrived = false;
+  callbacks.onAdd("props", (prop, id) => scenery.add(id, prop.kind as PropKind, prop.x, prop.y, prop.r, prop.turn, prop.hp, !arrived));
+  arrived = true;
+  callbacks.onRemove("props", (_prop, id) => scenery.remove(id));
+  callbacks.onAdd("allies", (ally, id) => { friends.set(id, createFriend(scene.view.root, ally.kind as AllyKind, ally.robe)); });
+  callbacks.onRemove("allies", (_ally, id) => {
+    const friend = friends.get(id);
+    friends.delete(id);
+    if (!friend) { return; }
+    friend.vanish(effects);
+    leavingFriends.add(friend);
+  });
   callbacks.onAdd("zones", (zone, id) => {
     effects.addZone(id, zone.kind, zone.x, zone.y, zone.r, zone.by);
     if (zone.kind === "decoy") { decoys.set(id, createWizard(scene.view.root, zone.robe)); }
@@ -283,6 +333,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   let reading = false;
   let wild = false;
   let leaving = false;
+  let survived = self.waves;
   room.onDrop(() => hud.status("Reconnecting…"));
   room.onReconnect(() => hud.status(""));
   room.onLeave(() => {
@@ -335,6 +386,13 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
 
   const addElement = (element: string) => {
     if (mix.length === MAX_MIX) { refuse(); return; }
+    if (!isUnlocked(element, self.waves)) {
+      const { name, waves } = ELEMENT_RULES[element as Element];
+      const left = waves - self.waves;
+      hud.banner(`${name}: ${left} more wave${left === 1 ? "" : "s"}!`, ELEMENT_COLORS[element]);
+      refuse();
+      return;
+    }
     setMix(mix + element);
     sounds.play(`pick_${element}` as SoundName, null, { rate: 1 + (mix.length - 1) * 0.12 }); // up with every one
   };
@@ -378,7 +436,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   addEventListener("keydown", (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || !canAct()) { return; }
     const element = ELEMENTS.find((each) => e.code === `Key${ELEMENT_RULES[each].key}`)
-      ?? ELEMENTS[Number(/^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1]) - 1];
+      ?? ELEMENTS[(Number(/^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1]) + 9) % 10]; // 0 is the tenth
     if (element) { addElement(element); }
     if (e.code === "Space") {
       e.preventDefault();
@@ -406,6 +464,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   const adviser = createAdviser();
   const situation = () => ({
     grand: self.grand === 0,
+    waves: self.waves,
     me: { x: me.x, y: me.z, hp: self.hp, shield: self.shield },
     down: [...state.players.values()].filter((player) => !player.alive).length,
     friends: [...state.players].filter(([id, player]) => id !== room.sessionId && player.alive).map(([, player]) => player),
@@ -445,6 +504,13 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       }
     }
 
+    let news = "";
+    if (self.waves !== survived) {
+      const fresh = ELEMENTS.filter((element) => isUnlocked(element, self.waves) && !isUnlocked(element, survived)).map((element) => ELEMENT_RULES[element]);
+      if (fresh.length > 0) { news = `New element: ${fresh.map(({ name, key }) => (device.touch ? name : `${name} (${key})`)).join(" and ")}!`; }
+      survived = self.waves;
+      try { localStorage.setItem(WAVES_KEY, String(survived)); } catch { /* the menu shows it as locked */ }
+    }
     if (state.phase !== phase) {
       const before = phase;
       phase = state.phase;
@@ -452,7 +518,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
         waiting = null;
         mix = "";
         sounds.play(phase);
-        hud.showResults(state, () => {
+        hud.showResults(state, news, () => {
           sounds.click();
           room.send("again");
         });
@@ -464,6 +530,11 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
         } else if (before === "wave") {
           hud.banner("Wave cleared!", 0x5dff8f);
           sounds.play("cleared");
+        }
+        if (before === "won" || before === "lost") { scenery.sweep(); }
+        if (news) {
+          hud.banner(news, 0xffc933);
+          sounds.play("wild");
         }
       }
     }
@@ -537,6 +608,16 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       }
     }
 
+    for (const [id, ally] of state.allies) { friends.get(id)?.updateFriend(dt, predict.value(ally, "x"), predict.value(ally, "y"), effects); }
+    for (const friend of leavingFriends) {
+      if (friend.updateFriend(dt, 0, 0, effects)) { continue; }
+      if (friend.model.visible && friend.kind !== "clones") { effects.burst(0xf4f1e8, friend.x, friend.z, 8, 2.5, 0.28, 0.4); }
+      friend.destroy();
+      leavingFriends.delete(friend);
+    }
+    for (const [id, prop] of state.props) { scenery.health(id, prop.hp, effects); }
+    scenery.update(dt, effects);
+
     const grand = grandNow(mix);
     const target = grand ? placeGrand(grand, x, y, aim.x, aim.z, facing) : place(solve(mix || "f").shape, false, x, y, aim.x, aim.z, facing, solve(mix || "f").size);
     effects.preview(mix && canAct() ? target : null, grand);
@@ -552,7 +633,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     const lead = self.alive ? 0.12 : 0;
     scene.update(dt, x + (aim.x - x) * lead, y + (aim.z - y) * lead, 8);
     hud.update(dt, state, room.sessionId, mix, cooldown, adviser(passed, mix, situation), placeOf);
-    touch.update(!leaving && !hud.reading() && (phase === "break" || phase === "wave"), canAct(), mix, cooldown);
+    touch.update(!leaving && !hud.reading() && (phase === "break" || phase === "wave"), canAct(), mix, cooldown, self.waves);
   });
   markConnected();
 }

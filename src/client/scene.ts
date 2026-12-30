@@ -1,7 +1,7 @@
 import { AmbientLight, Box, CylinderGeometry, DirectionalLight, Geometry3D, Mesh3D, Plane, Vector3, View3D, type Container3D } from "@pixi/3d";
 import { OutlinePass } from "@pixi/3d/extras";
 import { Application, Point } from "pixi.js";
-import { DOCK_END, DOCK_HALF, ISLAND_R, OBSTACLES } from "../shared/constants.js";
+import { DOCK_END, DOCK_HALF, ISLAND_R } from "../shared/constants.js";
 import { device } from "./device.js";
 import { glow, INK, makeModel, part, toon, type ModelName } from "./models.js";
 
@@ -10,6 +10,8 @@ export const SWAMP_Y = -2.6;
 const ACROSS = 20; // meters the camera shows
 const ACROSS_UPRIGHT = 13; // at least, on a phone held upright
 const DISTANCE = 26;
+/** The part of the island around the camera that has shadows. */
+const SHADOWED = { x: 44, y: 12, z: 44 };
 const TILT = (55 * Math.PI) / 180;
 
 /** Rings of points turned into a closed skin with shared normals, so outlines have no gaps. */
@@ -47,7 +49,7 @@ function box(w: number, h: number, d: number): Geometry3D {
 }
 
 /** Flat on the ground, around its middle. */
-function fan(segments: number, radius: (angle: number) => number): Geometry3D {
+export function fan(segments: number, radius: (angle: number) => number): Geometry3D {
   const rim = Array.from({ length: segments }, (_, i) => (i / segments) * Math.PI * 2);
   return new Geometry3D({
     positions: new Float32Array([0, 0, 0, ...rim.flatMap((angle) => [Math.cos(angle) * radius(angle), 0, Math.sin(angle) * radius(angle)])]),
@@ -91,9 +93,9 @@ function buildIsland(root: Container3D) {
     const arm = Math.min(ISLAND_R + 0.1, (0.95 + Math.sin(angle * 40) * 0.08) / Math.max(1e-6, Math.sin(off)));
     return Math.max(clearing, arm);
   }), flat(0xcfa069), 0, 0.02, 0);
-  for (let i = 0; i < 26; i++) {
+  for (let i = 0; i < 52; i++) {
     const angle = roll() * Math.PI * 2;
-    const r = 4.5 + roll() * 9;
+    const r = 4.5 + Math.sqrt(roll()) * (ISLAND_R - 6);
     blob(darkGrass, Math.cos(angle) * r, 0.002, Math.sin(angle) * r, 0.5 + roll() * 1.1, 0.3 + roll() * 0.6, roll() * 3);
   }
 
@@ -118,13 +120,13 @@ function buildIsland(root: Container3D) {
   }
 
   // the swamp
-  const swamp = add(new CylinderGeometry({ radiusTop: 90, radiusBottom: 90, height: 0.1, radialSegments: 24 }), toon(0x2f6f73, { outline: false }), 0, SWAMP_Y - 0.05, 0);
+  const swamp = add(new CylinderGeometry({ radiusTop: 100, radiusBottom: 100, height: 0.1, radialSegments: 24 }), toon(0x2f6f73, { outline: false }), 0, SWAMP_Y - 0.05, 0);
   swamp.receiveShadow = false;
   const murk = glow(0x27606a, { passes: {} });
   const shine = glow(0x3f8a86, { passes: {} });
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 80; i++) {
     const angle = roll() * Math.PI * 2;
-    const r = 15 + roll() * 20;
+    const r = ISLAND_R + roll() * 20;
     blob(i % 3 ? murk : shine, Math.cos(angle) * r, SWAMP_Y + 0.01 + (i % 3 ? 0 : 0.02), Math.sin(angle) * r, 1 + roll() * 2.6, 0.25 + roll() * 0.7);
   }
 
@@ -134,24 +136,23 @@ function buildIsland(root: Container3D) {
     model.rotation.y = turn;
     model.scale.set(scale, scale, scale);
   };
-  for (const obstacle of OBSTACLES) { prop(obstacle.model as ModelName, obstacle.x, 0, obstacle.y, obstacle.turn); }
   // small things nobody bumps into, off the paths
-  for (let i = 0; i < 46; i++) {
+  for (let i = 0; i < 80; i++) {
     const angle = roll() * Math.PI * 2;
-    const r = i % 4 === 0 ? 13.6 + roll() : 5 + roll() * 9;
+    const r = i % 4 === 0 ? ISLAND_R - 1.4 + roll() : 5 + Math.sqrt(roll()) * (ISLAND_R - 6);
     const [x, z] = [Math.cos(angle) * r, Math.sin(angle) * r];
     if (Math.min(Math.abs(x), Math.abs(z)) < 2.2) { continue; }
     prop(i % 4 === 0 ? "bush" : "grass", x, 0, z, roll() * 6, 0.8 + roll() * 0.5);
   }
-  for (let i = 0; i < 22; i++) {
+  for (let i = 0; i < 28; i++) {
     const angle = roll() * Math.PI * 2;
-    const r = 18 + roll() * 11;
+    const r = ISLAND_R + 3 + roll() * 11;
     prop(i % 5 === 0 ? "log" : "lily", Math.cos(angle) * r, SWAMP_Y, Math.sin(angle) * r, roll() * 6, 1 + roll() * 1.2);
   }
   // islets far enough out that they never cover the game
   const mound = lathe([[0, 0.9], [1.6, 0.75], [2.4, 0.3], [2.7, -0.4]], 28, (a) => 1 + 0.05 * Math.sin(a * 4));
   const moss = toon(0x5fae4a);
-  [[-22, -13], [21, -15], [-24, 9], [24, 7], [-9, -26], [10, -27]].forEach(([x, z], i) => {
+  [[-27, -17], [26, -19], [-29, 12], [29, 10], [-10, -32], [11, -33]].forEach(([x, z], i) => {
     add(mound, moss, x, SWAMP_Y, z);
     prop(i % 2 ? "treeB" : "treeA", x + 0.2, SWAMP_Y + 0.8, z, i, 1.1);
     prop("mushroom", x + 1.4, SWAMP_Y + 0.6, z + 1, i * 2, 0.7);
@@ -182,7 +183,7 @@ export async function createScene() {
 export function furnish(view: View3D) {
   const sun = new DirectionalLight({
     color: 0xffe2b0, intensity: 1.25, castShadow: true, position: { x: -7, y: 10, z: 2.5 },
-    shadow: { bounds: Box.fromCenterSize({ x: 0, y: 0, z: 0 }, { x: 44, y: 12, z: 44 }) },
+    shadow: { bounds: Box.fromCenterSize({ x: 0, y: 0, z: 0 }, SHADOWED) },
   });
   sun.lookAt({ x: 0, y: 0, z: 0 });
   view.root.addChild(sun, new AmbientLight({ color: 0xb9a8ff, intensity: 0.95 }));
@@ -199,6 +200,7 @@ export function furnish(view: View3D) {
   const ground = new Plane(new Vector3(0, 1, 0), 0);
   let shake = 0;
   let cauldronHit = 0;
+  let shaded = { x: 0, z: 0 };
   let time = 0;
 
   return {
@@ -209,6 +211,12 @@ export function furnish(view: View3D) {
     /** Moves the camera toward a place on the ground. */
     update(dt: number, x: number, z: number, speed = 10) {
       time += dt;
+      // in steps, or the edges of shadows crawl
+      const [shadeX, shadeZ] = [Math.round(focus.x / 2) * 2, Math.round(focus.z / 2) * 2];
+      if (shadeX !== shaded.x || shadeZ !== shaded.z) {
+        shaded = { x: shadeX, z: shadeZ };
+        sun.shadow.bounds = Box.fromCenterSize({ x: shadeX, y: 0, z: shadeZ }, SHADOWED);
+      }
       const follow = 1 - Math.exp(-speed * dt);
       focus.x += (x - focus.x) * follow;
       focus.z += (z - focus.z) * follow;

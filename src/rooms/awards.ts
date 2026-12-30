@@ -1,6 +1,6 @@
 /** What a wizard did in one run, for the results screen. */
 export const newStats = () => ({
-  kills: 0, launched: 0, burned: 0, healed: 0, monstersHealed: 0, frozen: 0, stolen: 0, shielded: 0, confused: 0, swims: 0, knockouts: 0, selfHarm: 0, dashes: 0, oops: 0, grands: 0, casts: 0,
+  kills: 0, launched: 0, burned: 0, healed: 0, monstersHealed: 0, frozen: 0, stolen: 0, shielded: 0, confused: 0, swims: 0, knockouts: 0, selfHarm: 0, dashes: 0, oops: 0, grands: 0, casts: 0, smashed: 0,
 });
 export type Stats = ReturnType<typeof newStats>;
 
@@ -19,6 +19,7 @@ const AWARDS: { stat: keyof Stats; title: string; detail: (n: number) => string 
   { stat: "shielded", title: "Walking umbrella", detail: (n) => `${count(n, "shield")} given to friends` },
   { stat: "confused", title: "Bad sense of direction", detail: (n) => `${count(n, "friend")} sent the wrong way` },
   { stat: "oops", title: "Meant to do that", detail: (n) => count(n, "oops", "oopses") },
+  { stat: "smashed", title: "Bad for property value", detail: (n) => `${count(n, "thing")} smashed` },
   { stat: "grands", title: "Show-off", detail: (n) => count(n, "grand spell") },
   { stat: "dashes", title: "Human cannonball", detail: (n) => `launched themselves ${count(n, "time")}` },
   { stat: "knockouts", title: "Best nap taker", detail: (n) => `knocked out ${count(n, "time")}` },
