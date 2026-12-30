@@ -142,6 +142,8 @@ everyone. Anyone can start the next run with one click.
 **Screen:** health bottom left, queue bottom center with the name and effects of the mix, elements bottom right, wave and
 cauldron at the top, a count of monsters beaten in a row below it, combo helper above the health (top left on touch screens). Everyone's queue also shows over their hat, so friends get a warning.
 On touch screens health is under the queue, which moves above the buttons when the phone is upright.
+Inside Discord's phone app the HUD, buttons and menus keep out of the safe area Discord reports (`src/client/safearea.ts`),
+while the island still fills the screen.
 
 **Later, if people ask:** PvP and team lobbies, more elements (void), perks between waves, parkour
 islands, levelling up. Sound isn't in yet either.

@@ -7,7 +7,9 @@ import type { MyRoomState } from "../rooms/schema/MyRoomState.js";
 import { HEIGHTS } from "./actors.js";
 import { CARDS, missing, type Cards } from "./advice.js";
 import { device } from "./device.js";
+import { edgeLayout } from "./layout.js";
 import { ELEMENT_COLORS, INK, ROBES } from "./models.js";
+import { safeArea } from "./safearea.js";
 
 const FONT = "Lilita One";
 export const CREAM = 0xf4f1e8;
@@ -16,18 +18,6 @@ export const CREAM = 0xf4f1e8;
 export const CLEAR_X = 108;
 /** The star on its other side: how grand magic is doing, and the way to its book. */
 const STAR_X = -116;
-
-/** How the HUD is scaled, its size in its own units, and where the middle of the mix goes. */
-export function edgeLayout(width: number, height: number) {
-  const ui = device.touch
-    ? Math.max(0.75, Math.min(1.4, Math.min(width, height) / 430))
-    : Math.max(0.6, Math.min(1.25, Math.min(width / 1280, height / 720)));
-  const w = width / ui;
-  const h = height / ui;
-  // held upright, the thumb controls leave no room between them
-  const lift = device.touch && w < 755 ? 262 : 0;
-  return { ui, w, h, mixY: h - 63 - lift };
-}
 
 export const loadFont = async () => {
   const font = new FontFace(FONT, "url(assets/lilita-one.woff2)");
@@ -217,8 +207,8 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
     reading: () => bookOpen,
     /** Whether a tap there was for the book: on its star, or anywhere while it's open. */
     tapBook(x: number, y: number): boolean {
-      const { ui, w, mixY } = edgeLayout(app.screen.width, app.screen.height);
-      if (!bookOpen && Math.hypot(x / ui - w / 2 - STAR_X, y / ui - mixY) > 28) { return false; }
+      const { ui, left, top, w, mixY } = edgeLayout(app.screen.width, app.screen.height, device.touch, safeArea);
+      if (!bookOpen && Math.hypot((x - left) / ui - w / 2 - STAR_X, (y - top) / ui - mixY) > 28) { return false; }
       toggleBook();
       return true;
     },
@@ -347,12 +337,12 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
     /** `place` tells where on the ground something is drawn, or nothing if it isn't. */
     update(dt: number, state: MyRoomState | null, selfId: string, mix: string, cooldown: number, cards: Cards, place: (id: string) => { x: number; y: number; z: number } | null) {
       const { width, height } = app.screen;
-      const { ui, w, h, mixY } = edgeLayout(width, height);
       const { touch } = device;
+      const { ui, left, top, w, h, mixY } = edgeLayout(width, height, touch, safeArea);
       if (build && builtFor !== screenKind()) { open(build); }
       if (panel) {
-        const fit = Math.min(1.3, width / panelW, height / panelH);
-        panel.position.set(width / 2, height / 2);
+        const fit = Math.min(1.3, (w * ui) / panelW, (h * ui) / panelH);
+        panel.position.set(left + (w * ui) / 2, top + (h * ui) / 2);
         panel.scale.set(fit);
       }
 
@@ -393,6 +383,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
 
       const me = state.players.get(selfId);
       edges.scale.set(ui);
+      edges.position.set(left, top);
       lines.clear();
       wave.position.set(w / 2, 26);
       const waveText = `${state.wave === WAVES ? "Final wave" : `Wave ${state.wave} of ${WAVES}`}: ${THEMES[state.theme].title}`;
@@ -420,7 +411,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         const spot = (state.docks & (1 << dock)) !== 0 && toScreen(Math.cos(angle) * (DOCK_END - 2), 0.5, Math.sin(angle) * (DOCK_END - 2));
         alarm.visible = !!spot;
         if (!spot) { return; }
-        const [dx, dy] = [spot.x / ui - w / 2, spot.y / ui - h / 2];
+        const [dx, dy] = [(spot.x - left) / ui - w / 2, (spot.y - top) / ui - h / 2];
         const inside = Math.min(1, (w / 2 - 44) / Math.abs(dx), (h / 2 - (dy < 0 ? 170 : 130)) / Math.abs(dy));
         const [ax, ay] = [w / 2 + dx * inside, h / 2 + dy * inside];
         const beat = 1 + Math.sin(performance.now() / 90) * 0.1;

@@ -1,8 +1,10 @@
 import { Container, Graphics, type Application } from "pixi.js";
 import { AIM_RANGE, COOLDOWN, ELEMENTS, MAX_MIX } from "../shared/spells.js";
 import { device } from "./device.js";
-import { CLEAR_X, CREAM, edgeLayout, label, sign } from "./hud.js";
+import { CLEAR_X, CREAM, label, sign } from "./hud.js";
+import { edgeLayout } from "./layout.js";
 import { INK } from "./models.js";
+import { safeArea } from "./safearea.js";
 
 const STICK_R = 58;
 const CAST_R = 48;
@@ -41,7 +43,7 @@ export function createTouch(app: Application, actions: Actions) {
   let able = false;
 
   function layout() {
-    const edge = edgeLayout(app.screen.width, app.screen.height);
+    const edge = edgeLayout(app.screen.width, app.screen.height, device.touch, safeArea);
     const cast = { x: edge.w - 70, y: edge.h - 78 };
     // the elements, then self, in two arcs a thumb can follow: five outside, and three inside
     const arc = [...ELEMENTS, "self"].map((what, i) => {
@@ -65,8 +67,8 @@ export function createTouch(app: Application, actions: Actions) {
   app.canvas.addEventListener("pointerdown", (e) => {
     if (e.pointerType !== "touch" || actions.book(e.clientX, e.clientY) || !playing) { return; }
     const spots = layout();
-    const x = e.clientX / spots.ui;
-    const y = e.clientY / spots.ui;
+    const x = (e.clientX - spots.left) / spots.ui;
+    const y = (e.clientY - spots.top) / spots.ui;
     const finger = { id: e.pointerId, fromX: x, fromY: y, x, y, dragged: false };
     const near = (spot: { x: number; y: number }, r: number) => Math.hypot(x - spot.x, y - spot.y) <= r;
     if (near(spots.clear, 26)) { if (able) { actions.clear(); } return; }
@@ -80,11 +82,11 @@ export function createTouch(app: Application, actions: Actions) {
     if (x < spots.w * 0.45 && !walk) { walk = finger; }
   });
   addEventListener("pointermove", (e) => {
-    const { ui } = layout();
+    const { ui, left, top } = layout();
     for (const finger of [walk, aim]) {
       if (finger?.id !== e.pointerId) { continue; }
-      finger.x = e.clientX / ui;
-      finger.y = e.clientY / ui;
+      finger.x = (e.clientX - left) / ui;
+      finger.y = (e.clientY - top) / ui;
       finger.dragged ||= offsetOf(finger) !== null;
     }
   });
@@ -123,8 +125,9 @@ export function createTouch(app: Application, actions: Actions) {
       if (!able) { aim = null; }
       root.visible = playing && device.touch;
       if (!root.visible) { return; }
-      const { ui, cast, arc, stick, clear } = layout();
+      const { ui, left, top, cast, arc, stick, clear } = layout();
       root.scale.set(ui);
+      root.position.set(left, top);
       g.clear();
 
       const base = walk ? { x: walk.fromX, y: walk.fromY } : stick;
