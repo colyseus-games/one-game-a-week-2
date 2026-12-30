@@ -175,6 +175,10 @@ On touch screens health is under the queue, which moves above the buttons when t
 Inside Discord's phone app the HUD, buttons and menus keep out of the safe area Discord reports (`src/client/safearea.ts`),
 while the island still fills the screen.
 
+**Loading:** ingredients hop into a worried cauldron, which colors its brew and swells as the game loads. Once everything
+is in, it holds its breath, explodes with an "OOPS!", and the blast opens up onto the menu. It's HTML and CSS in `index.html`,
+so it shows at once and keeps moving while shaders compile; `src/client/loading.ts` tells it how far things are.
+
 **Later, if people ask:** PvP and team lobbies, perks between waves, parkour
 islands, levelling up. Music isn't in yet either.
 

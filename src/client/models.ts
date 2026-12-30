@@ -41,8 +41,12 @@ function dress(material: BaseMaterial3D, robe: number, outline: boolean): BaseMa
   return made;
 }
 
-export async function loadModels() {
-  await Promise.all(NAMES.map(async (name) => sources.set(name, await Assets.load<Scene3DSource>(`assets/${name}.glb`))));
+/** `onProgress` gets the share that has arrived, up to 1. */
+export async function loadModels(onProgress = (_share: number) => {}) {
+  await Promise.all(NAMES.map(async (name) => {
+    sources.set(name, await Assets.load<Scene3DSource>(`assets/${name}.glb`));
+    onProgress(sources.size / NAMES.length);
+  }));
 }
 
 /** `robe` is the player's color, for wizards. */

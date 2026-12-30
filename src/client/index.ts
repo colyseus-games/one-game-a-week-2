@@ -19,6 +19,7 @@ import { device } from "./device.js";
 import { createEffects } from "./effects.js";
 import { endpoint, markConnected } from "./endpoint.js";
 import { createHud, loadFont } from "./hud.js";
+import { createLoading } from "./loading.js";
 import { ELEMENT_COLORS, loadModels } from "./models.js";
 import { createScene, type GameScene } from "./scene.js";
 import { createScenery, landed, solids, type Scenery } from "./scenery.js";
@@ -34,6 +35,7 @@ accountButton.addEventListener("click", () => {
   (account.name === null ? account.signIn() : account.signOut()).catch((e) => { accountButton.textContent = e.message; });
 });
 
+const loading = createLoading();
 const sounds = createSounds(document.getElementById("sound") as HTMLButtonElement);
 
 const held = new Set<string>();
@@ -54,9 +56,9 @@ function axis(negative: string[], positive: string[]): -1 | 0 | 1 {
 }
 
 async function main() {
-  const loading = document.getElementById("loading");
-  await Promise.all([loadModels(), loadFont()]);
+  await Promise.all([loadModels((share) => loading.progress(share * 0.7)), loadFont()]);
   const scene = await createScene();
+  loading.progress(0.85);
   scene.update(0, 0, 0); // points the camera
   warmUp(scene);
   const scenery = createScenery(scene.view.root);
@@ -73,8 +75,10 @@ async function main() {
     hud.update(dt, null, "", "", 0, [], () => null);
   };
   scene.app.ticker.add(idle);
+  loading.progress(0.95);
   await account.ready;
-  loading.remove();
+  loading.progress(1);
+  await loading.explode(() => sounds.play("popper"));
 
   const showAccount = () => {
     accountButton.hidden = !account.canSignIn;
@@ -640,5 +644,5 @@ async function play(scene: GameScene, scenery: Scenery, hud: ReturnType<typeof c
 
 main().catch((e) => {
   console.error(e);
-  document.getElementById("loading")?.replaceChildren("Something went wrong. Reload the page to try again.");
+  loading.fail("Something went wrong. Reload the page to try again.");
 });

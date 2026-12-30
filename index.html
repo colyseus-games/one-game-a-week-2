@@ -9,7 +9,72 @@
       html, body { height: 100%; overscroll-behavior: none; }
       body { position: fixed; inset: 0; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; margin: 0; overflow: hidden; background: #2f6f73; color: #f4f1e8; font: 16px/1.5 system-ui, sans-serif; }
       #game canvas { display: block; }
-      #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 1.5rem; font-weight: 700; }
+      /* The loading screen moves with transforms and opacity only: those keep going while the page is busy compiling shaders. */
+      @font-face { font-family: "Lilita"; src: url(assets/lilita-one.woff2); font-display: swap; }
+      @property --hole { syntax: "<length>"; inherits: false; initial-value: 0px; }
+      #loading { --p: 0; --beat: 0.45s; --ink: #1e1430; position: fixed; inset: 0; overflow: hidden; font: 400 1em/1.1 "Lilita", system-ui, sans-serif; font-size: min(2.3vw, 1.95vh, 19px); }
+      #loading svg { display: block; overflow: visible; }
+      #loading use { stroke: var(--ink); stroke-width: 2.4px; stroke-linejoin: round; }
+      #loading .back { position: absolute; inset: 0; overflow: hidden; background: #2f6f73; }
+      #loading .rays { position: absolute; left: 50%; top: 50%; width: 150vmax; height: 150vmax; margin: -75vmax; border-radius: 50%; background: repeating-conic-gradient(#357b7d 0 15deg, #2f6f73 15deg 30deg); animation: l-spin 40s linear infinite; }
+      #loading .ground { position: absolute; left: 50%; top: calc(50% + 11em); width: 220vmax; height: 220vmax; margin-left: -110vmax; border-radius: 50%; background: #7bc950; box-shadow: 0 0 0 0.35em var(--ink); }
+      #loading .stage { position: absolute; left: 50%; top: 50%; width: 40em; height: 50em; margin: -25em -20em; }
+      #loading .stage > *, #loading .pot > * { position: absolute; }
+      #loading .dirt { left: 4em; top: 33.6em; width: 32em; height: 5.4em; border-radius: 50%; background: #cfa069; }
+      #loading .swell { left: 0; top: 0; width: 40em; height: 36em; transform-origin: 20em 36em; transform: scale(calc(1 + 0.12 * var(--p))); transition: transform 0.4s cubic-bezier(0.3, 1.8, 0.5, 1); }
+      #loading .pot { position: absolute; inset: 0; transform-origin: 20em 36em; animation: l-gulp var(--beat) ease-out infinite; }
+      #loading .art { left: 8em; top: 16em; width: 24em; height: 20em; }
+      #loading .fire { left: 12em; top: 29.6em; width: 16em; height: 6.4em; transform-origin: 50% 100%; animation: l-flicker 0.32s ease-in-out infinite alternate; }
+      #loading .tint { left: 12.4em; top: 18.5em; width: 15.2em; height: 3em; border-radius: 50%; background: var(--c); opacity: 0; animation: l-tint calc(8 * var(--beat)) linear calc(var(--i) * var(--beat) - 0.4s) infinite both; }
+      #loading .toss { left: 17.2em; top: 17.2em; width: 5.6em; height: 5.6em; animation: l-across calc(8 * var(--beat)) linear calc(var(--i) * var(--beat) - 0.4s) infinite both; }
+      #loading .toss svg { width: 100%; height: 100%; animation: l-arc calc(8 * var(--beat)) linear calc(var(--i) * var(--beat) - 0.4s) infinite both; }
+      #loading .drops { left: 14em; top: 12em; width: 12em; height: 8em; transform-origin: 50% 100%; fill: var(--c); animation: l-splash calc(8 * var(--beat)) linear calc(var(--i) * var(--beat) - 0.4s) infinite both; }
+      #loading .bubble { left: var(--x); top: 18em; width: var(--s); height: var(--s); box-sizing: border-box; border: 0.28em solid var(--ink); border-radius: 50%; background: #c4ffd6; animation: l-rise 1.7s ease-in var(--d) infinite both; }
+      #loading .oh { display: none; }
+      #loading .words { left: 0; right: 0; top: 40em; text-align: center; font-size: 1em; }
+      #loading .say { font-size: 2.3em; color: #fff; -webkit-text-stroke: 0.22em var(--ink); paint-order: stroke fill; }
+      #loading .bar { position: relative; width: 24em; height: 2.2em; margin: 1em auto 0; box-sizing: border-box; border: 0.4em solid var(--ink); border-radius: 1.1em; background: var(--ink); overflow: hidden; }
+      #loading .bar i { position: absolute; inset: 0; border-radius: 0.7em; background: linear-gradient(#c4ffd6 35%, #5dff8f 35%); transform: translateX(calc(var(--p) * 100% - 100%)); transition: transform 0.4s ease-out; }
+      #loading .burst, #loading .oops, #loading .bits { display: none; }
+      /* full: it holds its breath */
+      #loading.boil .pot { animation: l-shake 0.09s linear infinite; }
+      #loading.boil .swell { transform: scale(1.32, 1.22); transition: transform 0.6s cubic-bezier(0.5, 0, 0.9, 0.4); }
+      #loading.boil .toss, #loading.boil .drops, #loading.boil .hm { display: none; }
+      #loading.boil .oh { display: inline; }
+      /* and lets go: three bursts cover the screen, then open up one after the other */
+      #loading.boom { pointer-events: none; }
+      #loading.boom .burst { display: block; position: absolute; inset: 0; -webkit-mask: radial-gradient(circle at 50% 50%, transparent var(--hole), #000 calc(var(--hole) + 1px)); mask: radial-gradient(circle at 50% 50%, transparent var(--hole), #000 calc(var(--hole) + 1px)); animation: l-hole 0.55s cubic-bezier(0.5, 0, 0.8, 0.6) calc(0.42s - var(--n) * 0.09s) both; }
+      #loading.boom .burst i { position: absolute; left: 50%; top: 50%; width: 60vmax; height: 60vmax; margin: -30vmax; background: var(--c); clip-path: polygon(50% 0, 58% 21%, 75% 7%, 74% 29%, 97% 28%, 80% 44%, 100% 57%, 78% 62%, 87% 84%, 66% 76%, 59% 100%, 46% 79%, 28% 95%, 29% 73%, 5% 77%, 21% 58%, 0 45%, 22% 39%, 11% 17%, 33% 24%); animation: l-burst 0.4s cubic-bezier(0.2, 0.6, 0.6, 1) calc(var(--n) * 0.06s) both; }
+      #loading.boom .bits { display: block; position: absolute; left: 50%; top: 50%; }
+      #loading.boom .bits svg { position: absolute; width: 9em; height: 9em; margin: -4.5em; animation: l-fly 1.1s cubic-bezier(0.15, 0.5, 0.6, 1) 0.04s both; }
+      #loading.boom .oops { display: block; position: absolute; left: 0; right: 0; top: 50%; margin-top: -0.6em; text-align: center; font-size: 11em; color: #ff5fa2; -webkit-text-stroke: 0.2em var(--ink); paint-order: stroke fill; animation: l-oops 0.95s ease-out 0.06s both; }
+      #loading.boom.open .back, #loading.boom.open .stage { display: none; }
+      #loading.failed .stage > :not(.words), #loading.failed .bar { display: none; }
+      #loading.failed .words { top: 18em; }
+      @keyframes l-spin { to { transform: rotate(1turn); } }
+      @keyframes l-gulp { 0%, 100% { transform: none; } 12% { transform: scale(1.06, 0.93); } 45% { transform: scale(0.98, 1.03); } }
+      @keyframes l-flicker { from { transform: scale(1, 0.85) skewX(-4deg); } to { transform: scale(0.95, 1.12) skewX(4deg); } }
+      @keyframes l-across { 0% { transform: translateX(calc(var(--side) * 20em)); } 25%, 100% { transform: none; } }
+      @keyframes l-arc {
+        0% { transform: translateY(6em) scale(0) rotate(0); animation-timing-function: cubic-bezier(0.2, 0.7, 0.5, 1); }
+        13% { transform: translateY(-13em) scale(1.15) rotate(calc(var(--side) * -200deg)); animation-timing-function: cubic-bezier(0.5, 0, 0.8, 0.5); }
+        25% { transform: translateY(5.5em) scale(0.9) rotate(calc(var(--side) * -400deg)); opacity: 1; }
+        25.1%, 100% { transform: translateY(5.5em) scale(0); opacity: 0; }
+      }
+      @keyframes l-splash { 0%, 23% { transform: scale(0.3, 0); opacity: 1; } 28% { transform: scale(1, 1.15); opacity: 1; animation-timing-function: ease-in; } 36% { transform: scale(1.35, 0.1); opacity: 1; } 36.1%, 100% { transform: scale(0); opacity: 0; } }
+      @keyframes l-tint { 0%, 22% { opacity: 0; } 25%, 33% { opacity: 1; } 40%, 100% { opacity: 0; } }
+      @keyframes l-rise { 0% { transform: scale(0); opacity: 1; } 25% { transform: translateY(-1em) scale(1); } 85% { transform: translateY(-9em) scale(1.1); opacity: 1; } 100% { transform: translateY(-10em) scale(1.7); opacity: 0; } }
+      @keyframes l-shake { 0%, 100% { transform: translate(-0.35em, 0) rotate(-1.2deg); } 50% { transform: translate(0.35em, -0.2em) rotate(1.2deg); } }
+      @keyframes l-burst { from { transform: scale(0) rotate(-25deg); } to { transform: scale(5) rotate(0); } }
+      @keyframes l-hole { from { --hole: 0px; } to { --hole: 75vmax; } }
+      @keyframes l-fly { 0% { transform: rotate(var(--a)) scale(0.4); } 100% { transform: rotate(var(--a)) translateX(72vmax) rotate(500deg) scale(1.9); } }
+      @keyframes l-oops { 0% { transform: scale(0) rotate(-14deg); } 22% { transform: scale(1.25) rotate(-3deg); } 38%, 72% { transform: scale(1) rotate(-5deg); opacity: 1; } 100% { transform: scale(1.5) rotate(-5deg); opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) {
+        #loading .rays, #loading .pot, #loading.boil .pot { animation: none; }
+        #loading.boom .burst, #loading.boom .bits, #loading.boom .oops { display: none; }
+        #loading.boom { opacity: 0; transition: opacity 0.4s; }
+        #loading.boom.open .back, #loading.boom.open .stage { display: block; }
+      }
       #account { position: fixed; top: calc(1rem + var(--safe-top, 0px)); right: calc(2rem + 44px + var(--safe-right, 0px)); padding: 0.4rem 0.9rem; border: 3px solid #1e1430; border-radius: 0.8rem; background: #5865f2; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
       @media (max-height: 520px) { #account { top: auto; bottom: calc(1rem + var(--safe-bottom, 0px)); right: calc(1rem + var(--safe-right, 0px)); font-size: 14px; } }
       #account[hidden] { display: none; }
@@ -22,7 +87,90 @@
   </head>
   <body>
     <div id="game"></div>
-    <div id="loading">Filling the swamp…</div>
+    <div id="loading">
+      <svg width="0" height="0" style="position: absolute">
+        <defs>
+          <g id="l-f"><path fill="#ff6b2c" d="M0-11 4-5 7-7 9 3 5 9H-5L-9 3-6-3-3-1Z" /><path fill="#ffd23f" stroke="none" d="M0-2 4 4 2 7.500H-2L-4 4Z" /></g>
+          <g id="l-w"><path fill="#2e9bff" d="M0-11 5-3 8 3 6 8 0 11-6 8-8 3-5-3Z" /><path fill="#b8f3ff" stroke="none" d="M-3-1-1-3-2 5-5 4Z" /></g>
+          <path id="l-i" fill="#b8f3ff" d="M0-11 2.5-4.330 9.530-5.5 5 0 9.530 5.5 2.5 4.330 0 11-2.5 4.330-9.530 5.5-5 0-9.530-5.5-2.5-4.330Z" />
+          <path id="l-l" fill="#5dff8f" d="M-3.5-10h7v6.500h6.500v7h-6.500v6.500h-7v-6.500h-6.500v-7h6.500Z" />
+          <g id="l-s"><path fill="#ffd23f" d="M-9-9 0-11 9-9V1L6 7 0 11-6 7-9 1Z" /><path fill="#f4f1e8" stroke="none" d="M-6-6.5 0-8V7L-4 5-6 0Z" /></g>
+          <g id="l-d"><path fill="#9b4dff" d="M-6-10H6L10-5V2L5 5V10H-5V5L-10 2V-5Z" /><g fill="#1e1430" stroke="none"><circle cx="-4" cy="-2" r="2.6" /><circle cx="4" cy="-2" r="2.6" /></g></g>
+          <g id="l-v"><path fill="#ff8ae2" d="M-12 0-6-6 0-8 6-6 12 0 6 6 0 8-6 6Z" /><circle r="3.6" fill="#1e1430" stroke="none" /></g>
+          <g id="l-m"><path fill="#f4f1e8" d="M-3.5 0H3.500L4.5 10H-4.500Z" /><path fill="#ff5fa2" d="M-11 1C-10-14 10-14 11 1Z" /><g fill="#f4f1e8" stroke="none"><circle cx="-4" cy="-4" r="2" /><circle cx="3" cy="-7" r="1.6" /><circle cx="6" cy="-2" r="1.5" /></g></g>
+        </defs>
+      </svg>
+      <div class="back"><div class="rays"></div><div class="ground"></div></div>
+      <div class="stage">
+        <div class="dirt"></div>
+        <div class="swell">
+          <div class="pot">
+            <svg class="art" viewBox="0 0 240 200" stroke="#1e1430" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+              <path fill="#9a6240" d="M34 184 96 172l4 14-62 14ZM206 184l-62-12-4 14 62 14Z" />
+              <path fill="#4a3a6b" d="M62 140 44 192H64L88 158ZM178 140l18 52H176L152 158Z" />
+              <ellipse cx="120" cy="40" rx="94" ry="24" fill="#6a5694" /><ellipse cx="120" cy="40" rx="78" ry="16" fill="#5dff8f" />
+            </svg>
+            <div class="tint" style="--i: 0; --c: #ff6b2c"></div>
+            <div class="tint" style="--i: 1; --c: #2e9bff"></div>
+            <div class="tint" style="--i: 2; --c: #ff5fa2"></div>
+            <div class="tint" style="--i: 3; --c: #b8f3ff"></div>
+            <div class="tint" style="--i: 4; --c: #5dff8f"></div>
+            <div class="tint" style="--i: 5; --c: #9b4dff"></div>
+            <div class="tint" style="--i: 6; --c: #ffd23f"></div>
+            <div class="tint" style="--i: 7; --c: #ff8ae2"></div>
+            <div class="bubble" style="--x: 14.5em; --s: 2.2em; --d: -0.2s"></div>
+            <div class="bubble" style="--x: 22.5em; --s: 2.8em; --d: -0.9s"></div>
+            <div class="bubble" style="--x: 18.5em; --s: 1.7em; --d: -1.4s"></div>
+            <div class="bubble" style="--x: 24.5em; --s: 1.5em; --d: -0.5s"></div>
+            <svg class="drops" style="--i: 0; --c: #ff6b2c" viewBox="0 0 120 80" stroke="#1e1430" stroke-width="4"><path d="M20 80Q28 58 18 40 40 54 44 62 52 40 60 22 68 40 76 62 80 54 102 40 92 58 100 80Z" stroke-linejoin="round" /><circle cx="10" cy="24" r="6" /><circle cx="60" cy="6" r="7" /><circle cx="110" cy="22" r="6" /></svg>
+            <svg class="drops" style="--i: 1; --c: #2e9bff" viewBox="0 0 120 80" stroke="#1e1430" stroke-width="4"><path d="M20 80Q28 58 18 40 40 54 44 62 52 40 60 22 68 40 76 62 80 54 102 40 92 58 100 80Z" stroke-linejoin="round" /><circle cx="10" cy="24" r="6" /><circle cx="60" cy="6" r="7" /><circle cx="110" cy="22" r="6" /></svg>
+            <svg class="drops" style="--i: 2; --c: #ff5fa2" viewBox="0 0 120 80" stroke="#1e1430" stroke-width="4"><path d="M20 80Q28 58 18 40 40 54 44 62 52 40 60 22 68 40 76 62 80 54 102 40 92 58 100 80Z" stroke-linejoin="round" /><circle cx="10" cy="24" r="6" /><circle cx="60" cy="6" r="7" /><circle cx="110" cy="22" r="6" /></svg>
+            <svg class="drops" style="--i: 3; --c: #b8f3ff" viewBox="0 0 120 80" stroke="#1e1430" stroke-width="4"><path d="M20 80Q28 58 18 40 40 54 44 62 52 40 60 22 68 40 76 62 80 54 102 40 92 58 100 80Z" stroke-linejoin="round" /><circle cx="10" cy="24" r="6" /><circle cx="60" cy="6" r="7" /><circle cx="110" cy="22" r="6" /></svg>
+            <svg class="drops" style="--i: 4; --c: #5dff8f" viewBox="0 0 120 80" stroke="#1e1430" stroke-width="4"><path d="M20 80Q28 58 18 40 40 54 44 62 52 40 60 22 68 40 76 62 80 54 102 40 92 58 100 80Z" stroke-linejoin="round" /><circle cx="10" cy="24" r="6" /><circle cx="60" cy="6" r="7" /><circle cx="110" cy="22" r="6" /></svg>
+            <svg class="drops" style="--i: 5; --c: #9b4dff" viewBox="0 0 120 80" stroke="#1e1430" stroke-width="4"><path d="M20 80Q28 58 18 40 40 54 44 62 52 40 60 22 68 40 76 62 80 54 102 40 92 58 100 80Z" stroke-linejoin="round" /><circle cx="10" cy="24" r="6" /><circle cx="60" cy="6" r="7" /><circle cx="110" cy="22" r="6" /></svg>
+            <svg class="drops" style="--i: 6; --c: #ffd23f" viewBox="0 0 120 80" stroke="#1e1430" stroke-width="4"><path d="M20 80Q28 58 18 40 40 54 44 62 52 40 60 22 68 40 76 62 80 54 102 40 92 58 100 80Z" stroke-linejoin="round" /><circle cx="10" cy="24" r="6" /><circle cx="60" cy="6" r="7" /><circle cx="110" cy="22" r="6" /></svg>
+            <svg class="drops" style="--i: 7; --c: #ff8ae2" viewBox="0 0 120 80" stroke="#1e1430" stroke-width="4"><path d="M20 80Q28 58 18 40 40 54 44 62 52 40 60 22 68 40 76 62 80 54 102 40 92 58 100 80Z" stroke-linejoin="round" /><circle cx="10" cy="24" r="6" /><circle cx="60" cy="6" r="7" /><circle cx="110" cy="22" r="6" /></svg>
+            <div class="toss" style="--i: 0; --side: -1"><svg viewBox="-14 -14 28 28"><use href="#l-f" /></svg></div>
+            <div class="toss" style="--i: 1; --side: 1"><svg viewBox="-14 -14 28 28"><use href="#l-w" /></svg></div>
+            <div class="toss" style="--i: 2; --side: -1"><svg viewBox="-14 -14 28 28"><use href="#l-m" /></svg></div>
+            <div class="toss" style="--i: 3; --side: 1"><svg viewBox="-14 -14 28 28"><use href="#l-i" /></svg></div>
+            <div class="toss" style="--i: 4; --side: -1"><svg viewBox="-14 -14 28 28"><use href="#l-l" /></svg></div>
+            <div class="toss" style="--i: 5; --side: 1"><svg viewBox="-14 -14 28 28"><use href="#l-d" /></svg></div>
+            <div class="toss" style="--i: 6; --side: -1"><svg viewBox="-14 -14 28 28"><use href="#l-s" /></svg></div>
+            <div class="toss" style="--i: 7; --side: 1"><svg viewBox="-14 -14 28 28"><use href="#l-v" /></svg></div>
+            <svg class="art" viewBox="0 0 240 200" stroke="#1e1430" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+              <path fill="none" stroke-width="15" d="M30 76Q8 82 14 104M210 76q22 6 16 28" /><path fill="none" stroke="#ffc933" stroke-width="7" d="M30 76Q8 82 14 104M210 76q22 6 16 28" />
+              <path fill="#4a3a6b" d="M38 48C20 90 28 130 66 160Q120 184 174 160C212 130 220 90 202 48Q120 84 38 48Z" />
+              <path fill="#30244f" stroke="none" d="M199 66C208 104 200 132 171 156 140 170 104 172 70 158 130 164 186 140 199 66Z" />
+              <path fill="#6a5694" stroke="none" d="M26 40A94 24 0 0 0 214 40V50A94 26 0 0 1 26 50ZM26 40A94 24 0 0 0 214 40H198A78 16 0 0 1 42 40Z" />
+              <path fill="none" d="M26 40V50A94 26 0 0 0 214 50V40M42 40A78 16 0 0 0 198 40" />
+              <g fill="#ffc933" stroke-width="4"><ellipse cx="92" cy="104" rx="14" ry="17" /><ellipse cx="148" cy="104" rx="14" ry="17" /></g>
+              <g fill="#1e1430" stroke="none"><ellipse cx="93" cy="99" rx="6" ry="8" /><ellipse cx="147" cy="99" rx="6" ry="8" /></g>
+              <path class="hm" fill="none" stroke="#ffc933" stroke-width="6" d="M102 138 113 131 125 137 138 130" /><ellipse class="oh" cx="120" cy="137" rx="11" ry="13" fill="#1e1430" stroke="#ffc933" />
+            </svg>
+            <svg class="fire" viewBox="0 0 160 64" stroke="#1e1430" stroke-width="5" stroke-linejoin="round">
+              <path fill="#ff6b2c" d="M8 62Q0 38 18 22 24 32 32 34 34 14 52 4 56 24 68 30 72 14 86 8 88 26 100 32 108 26 112 10 130 22 126 36 138 34 142 24 162 44 150 62Z" />
+              <path fill="#ffd23f" stroke="none" d="M34 60Q30 48 44 36 52 48 60 48 66 40 76 32 82 46 92 50 104 46 110 36 124 48 118 60Z" />
+            </svg>
+          </div>
+        </div>
+        <div class="words"><div class="say" role="status">Filling the swamp…</div><div class="bar"><i></i></div></div>
+      </div>
+      <div class="burst" style="--n: 0; --c: #ff6b2c"><i></i></div>
+      <div class="burst" style="--n: 1; --c: #ffd23f"><i></i></div>
+      <div class="burst" style="--n: 2; --c: #5dff8f"><i></i></div>
+      <div class="bits">
+        <svg style="--a: 12deg" viewBox="-14 -14 28 28"><use href="#l-f" /></svg>
+        <svg style="--a: 57deg" viewBox="-14 -14 28 28"><use href="#l-w" /></svg>
+        <svg style="--a: 102deg" viewBox="-14 -14 28 28"><use href="#l-m" /></svg>
+        <svg style="--a: 147deg" viewBox="-14 -14 28 28"><use href="#l-i" /></svg>
+        <svg style="--a: 192deg" viewBox="-14 -14 28 28"><use href="#l-l" /></svg>
+        <svg style="--a: 237deg" viewBox="-14 -14 28 28"><use href="#l-d" /></svg>
+        <svg style="--a: 282deg" viewBox="-14 -14 28 28"><use href="#l-s" /></svg>
+        <svg style="--a: 327deg" viewBox="-14 -14 28 28"><use href="#l-v" /></svg>
+      </div>
+      <div class="oops" aria-hidden="true">OOPS!</div>
+    </div>
     <button id="account" hidden></button>
     <button id="sound" title="Sound (M)">
       <svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z" /><g fill="none"><path class="on" d="M16 9q2 3 0 6M19 6q4.500 6 0 12" /><path class="off" d="M16 9l5 6M21 9l-5 6" /></g></svg>
