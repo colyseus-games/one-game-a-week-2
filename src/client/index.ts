@@ -4,9 +4,9 @@ import type { default as server } from "../app.config.js";
 import type { GrandEvent, ZapEvent } from "../rooms/grands.js";
 import type { BoomEvent, CastEvent, Hit, ShotEvent, StrikeEvent, ThreatEvent } from "../rooms/MyRoom.js";
 import type { MoveInput } from "../rooms/schema/MyRoomState.js";
-import { WIZARD_HP, type MonsterKind } from "../shared/constants.js";
+import { DOCK_END, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
 import { GRANDS, grandOf, placeGrand } from "../shared/grands.js";
-import { stepWizard } from "../shared/movement.js";
+import { onLand, stepWizard } from "../shared/movement.js";
 import { AIM_RANGE, COOLDOWN, WILD_COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, RADIUS, place, solve } from "../shared/spells.js";
 import { THEMES } from "../shared/waves.js";
 import { createAccount } from "./account.js";
@@ -19,6 +19,7 @@ import { createHud, loadFont } from "./hud.js";
 import { ELEMENT_COLORS, loadModels } from "./models.js";
 import { createScene, type GameScene } from "./scene.js";
 import { createTouch, type Offset } from "./touch.js";
+import { createSounds, type SoundName } from "./sounds.js";
 import { warmUp } from "./warmup.js";
 
 const client = new ColyseusSDK<typeof server>(endpoint);
@@ -28,6 +29,8 @@ accountButton.addEventListener("click", () => {
   accountButton.blur(); // or the keys that play the game press it again
   (account.name === null ? account.signIn() : account.signOut()).catch((e) => { accountButton.textContent = e.message; });
 });
+
+const sounds = createSounds(document.getElementById("sound") as HTMLButtonElement);
 
 const held = new Set<string>();
 addEventListener("keydown", (e) => held.add(e.code));
@@ -55,6 +58,8 @@ async function main() {
   const idle = () => {
     const dt = Math.min(0.1, scene.app.ticker.deltaMS / 1000);
     scene.update(dt, 0, 0);
+    sounds.listen(0, 5);
+    sounds.update(dt);
     hud.update(dt, null, "", "", 0, [], () => null);
   };
   scene.app.ticker.add(idle);
@@ -72,6 +77,7 @@ async function main() {
   const start = async () => {
     if (started) { return; }
     started = true;
+    sounds.click();
     removeEventListener("keydown", onEnter);
     accountButton.hidden = true;
     hud.showMessage("Putting on hats…");
@@ -117,6 +123,10 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       if (!actor) { continue; }
       actor.squash(health < 0 ? 9 : 5);
       if (push > 0) { actor.hop(push); }
+      const at = { x: actor.x, z: actor.z };
+      if (health < 0) { sounds.play(wizards.has(id) ? "ouch" : "hit", at, { gain: Math.min(1.2, 0.6 - health / 60) }); }
+      if (health > 0) { sounds.play("heal", at); }
+      if (soaked > 0) { sounds.play("block", at); }
       if (health !== 0) { hud.float(health > 0 ? `+${health}` : `${-health}`, health > 0 ? 0x5dff8f : 0xffffff, actor.x, actor.height, actor.z, health < -40 ? 34 : 24); }
       if (soaked > 0) { hud.float(`${soaked} blocked`, ELEMENT_COLORS.s, actor.x, actor.height + 0.5, actor.z, 18); }
       if (id === room.sessionId && (health < 0 || push > 0)) { scene.shake(0.5); }
@@ -129,6 +139,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   };
   room.onMessage("cast", (event: CastEvent) => {
     effects.cast(event);
+    sounds.cast(event);
     if (event.shape !== "ball" || event.self) { thrown(event.by, event.mix, event.self); } // balls were thrown before
     const { oops, size } = solve(event.mix);
     showHits(event.hits);
@@ -137,6 +148,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   });
   room.onMessage("boom", (event: BoomEvent) => {
     effects.boom(event);
+    sounds.boom(event);
     showHits(event.hits);
     if (event.kind === "bonk") { hud.float("Bonk!", 0xffc933, event.x, 1.8, event.y, 26); }
     if (event.kind === "bounce") { hud.float("Boing!", ELEMENT_COLORS.s, event.x, 1.8, event.y, 26); }
@@ -145,6 +157,7 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   room.onMessage("grand", (event: GrandEvent) => {
     const caster = wizards.get(event.by);
     effects.grand(event, caster ? { x: caster.x, z: caster.z } : null);
+    sounds.grand(event, caster ?? null);
     thrown(event.by, GRANDS[event.kind].mix, false);
     if (caster) { hud.float(`${GRANDS[event.kind].name}!`, 0xffc933, caster.x, 2.6, caster.z, 38); }
     if (event.kind === "float") { for (const id of event.caught) { whereIs(id)?.leap(GRANDS.float.seconds, 3.2); } }
@@ -152,26 +165,35 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   });
   room.onMessage("zap", (event: ZapEvent) => {
     effects.zap(event);
+    sounds.zap(event);
     showHits(event.hits);
   });
   room.onMessage("ray", (hits: Hit[]) => showHits(hits));
   room.onMessage("threat", (event: ThreatEvent) => {
     const actor = whereIs(event.by);
-    effects.threat(event, { x: actor?.x ?? event.x, z: actor?.z ?? event.y });
+    const from = { x: actor?.x ?? event.x, z: actor?.z ?? event.y };
+    effects.threat(event, from);
+    sounds.threat(event, from);
     if (event.kind === "meteor") { return; }
     if (event.kind === "leap") { actor?.leap(event.seconds, 7); } else { actor?.squash(8); }
   });
-  room.onMessage("roar", () => {
+  room.onMessage("roar", (id: string) => {
+    sounds.play("roar", whereIs(id), { gain: 1.4 });
     hud.banner("He's calling for help!", 0xff6b2c);
     scene.shake(0.8);
   });
   room.onMessage("shot", (event: ShotEvent) => {
     effects.shoot(event);
+    sounds.shoot(event);
     thrown(event.by, event.mix, false);
   });
-  room.onMessage("burst", (id: number) => effects.burstShot(id));
+  room.onMessage("burst", (id: number) => {
+    effects.burstShot(id);
+    sounds.burstShot(id);
+  });
   room.onMessage("slam", ({ x, y }: { x: number; y: number }) => {
     effects.slam(x, y);
+    sounds.play("slam", { x, z: y });
     scene.shake(0.8);
   });
   room.onMessage("strike", ({ by, target, damage, soaked }: StrikeEvent) => {
@@ -179,11 +201,17 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     whereIs(by)?.squash(-4);
     if (target === "cauldron") {
       scene.hitCauldron();
+      sounds.play("pot", { x: 0, z: 0 }, { gain: 1.3 }); // a warning, from wherever they are
       hud.float(`${damage}`, 0xff6b2c, 0, 2.4, 0, 26);
       return;
     }
     const actor = whereIs(target);
     actor?.squash(8);
+    if (actor && damage > 0) {
+      sounds.play("hit", actor);
+      sounds.play("ouch", actor);
+    }
+    if (actor && soaked > 0) { sounds.play("block", actor); }
     if (actor && damage > 0) { hud.float(`${damage}`, 0xff6b2c, actor.x, actor.height, actor.z); }
     if (actor && soaked > 0) { hud.float(`${soaked} blocked`, ELEMENT_COLORS.s, actor.x, actor.height + 0.5, actor.z, 18); }
     if (decoys.has(target)) { hud.float("Fooled!", ELEMENT_COLORS.v, actor.x, actor.height, actor.z); }
@@ -204,6 +232,11 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   });
 
   const callbacks = Callbacks.get(room);
+  /** Wizards who are out, and monsters about to hit. */
+  const down = new Set<string>();
+  const winding = new Set<string>();
+  /** Those who go over the edge take a moment to reach the swamp. */
+  const fell = (x: number, z: number, name: SoundName) => sounds.play(onLand(x, z) ? name : "splash", { x, z }, { delay: onLand(x, z) ? 0 : 0.5 });
   callbacks.onAdd("players", (player, id) => {
     wizards.set(id, createWizard(scene.view.root, player.robe));
     hud.addName(id, player.name);
@@ -211,13 +244,20 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   callbacks.onRemove("players", (_player, id) => {
     wizards.get(id)?.destroy();
     wizards.delete(id);
+    down.delete(id);
     hud.removeName(id);
   });
-  callbacks.onAdd("monsters", (monster, id) => { monsters.set(id, createMonster(scene.view.root, monster.kind)); });
+  callbacks.onAdd("monsters", (monster, id) => {
+    monsters.set(id, createMonster(scene.view.root, monster.kind));
+    sounds.play(`say_${monster.kind}`, { x: monster.x, z: monster.y }, { gain: monster.kind === "boss" ? 1.5 : 0.8 });
+  });
   callbacks.onRemove("monsters", (_monster, id) => {
     const actor = monsters.get(id);
     monsters.delete(id);
+    winding.delete(id);
     if (!actor) { return; }
+    // the rest only leaves when the run is over
+    if (state.phase === "wave" || actor.kind === "boss") { fell(actor.x, actor.z, `die_${actor.kind}`); }
     if (state.phase === "wave") { hud.beaten(); }
     actor.beaten(effects);
     falling.add(actor);
@@ -228,6 +268,8 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   });
   callbacks.onRemove("zones", (_zone, id) => {
     effects.removeZone(id);
+    sounds.stop(id);
+    if (decoys.has(id)) { sounds.play("cast_v", decoys.get(id), { gain: 0.5, rate: 1.6 }); }
     decoys.get(id)?.destroy();
     decoys.delete(id);
   });
@@ -235,6 +277,10 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   scene.app.ticker.remove(idle);
   hud.hidePanel();
   let phase = "";
+  let countdown = 0;
+  let docks = 0;
+  let resting = 0;
+  let reading = false;
   let wild = false;
   let leaving = false;
   room.onDrop(() => hud.status("Reconnecting…"));
@@ -264,9 +310,13 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
   };
   /** The grand spell the mix would be right now. */
   const grandNow = (value: string) => (self.grand === 0 ? grandOf(value) : null);
+  const refuse = () => {
+    hud.refuse();
+    sounds.play("refuse");
+  };
   /** `offset` is where to from the wizard, for touch. Without it, the spell goes to `aim`. */
   const cast = (onSelf: boolean, offset: Offset | null = null) => {
-    if (!mix) { hud.refuse(); return; }
+    if (!mix) { refuse(); return; }
     if (cooldown > 0 || self.frozen > 0) { waiting = { self: onSelf, until: now + COOLDOWN, offset }; return; }
     waiting = null;
     const to = offset ? { x: me.x + offset.x, z: me.z + offset.z } : aim;
@@ -278,17 +328,21 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
     const angle = Math.atan2(to.z - me.z, to.x - me.x);
     effects.prepare(mix, grand ? placeGrand(grand, me.x, me.z, to.x, to.z, angle) : place(shape, onSelf, me.x, me.z, to.x, to.z, angle, size), grand);
     wizards.get(room.sessionId)?.squash(3);
+    sounds.play("charge");
     if (self.wild === 0) { mix = ""; } // the server empties what it shows by itself
     cooldown = self.wild > 0 ? WILD_COOLDOWN : COOLDOWN;
   };
 
   const addElement = (element: string) => {
-    if (mix.length < MAX_MIX) { setMix(mix + element); } else { hud.refuse(); }
+    if (mix.length === MAX_MIX) { refuse(); return; }
+    setMix(mix + element);
+    sounds.play(`pick_${element}` as SoundName, null, { rate: 1 + (mix.length - 1) * 0.12 }); // up with every one
   };
   const clearMix = () => {
     if (!mix) { return; }
     waiting = null;
     setMix("");
+    sounds.play("clear");
   };
   const ahead = (meters: number): Offset => ({ x: Math.cos(heading) * meters, z: Math.sin(heading) * meters });
   const touch = createTouch(scene.app, {
@@ -397,17 +451,47 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       if (phase === "won" || phase === "lost") {
         waiting = null;
         mix = "";
-        hud.showResults(state, () => room.send("again"));
+        sounds.play(phase);
+        hud.showResults(state, () => {
+          sounds.click();
+          room.send("again");
+        });
       } else {
         if (before === "won" || before === "lost") { hud.hidePanel(); }
-        if (phase === "wave") { hud.banner(THEMES[state.theme].title, state.theme === "boss" ? 0xff6b2c : 0xffffff); }
-        else if (before === "wave") { hud.banner("Wave cleared!", 0x5dff8f); }
+        if (phase === "wave") {
+          hud.banner(THEMES[state.theme].title, state.theme === "boss" ? 0xff6b2c : 0xffffff);
+          sounds.play("wave");
+        } else if (before === "wave") {
+          hud.banner("Wave cleared!", 0x5dff8f);
+          sounds.play("cleared");
+        }
       }
     }
 
     if (self.wild > 0 !== wild) {
       wild = self.wild > 0;
-      if (wild) { hud.banner("Wild magic! Keep casting!", 0xffc933); }
+      if (wild) {
+        hud.banner("Wild magic! Keep casting!", 0xffc933);
+        sounds.play("wild");
+      }
+    }
+    if (state.countdown !== countdown) {
+      countdown = state.countdown;
+      if (phase === "break" && countdown > 0 && countdown <= 3) { sounds.play("tick"); }
+    }
+    if (state.docks !== docks) {
+      for (let dock = 0; dock < 4; dock++) {
+        const angle = (dock * Math.PI) / 2;
+        // loud enough to be heard on the other side of the island
+        if (state.docks & ~docks & (1 << dock)) { sounds.play("dock", { x: Math.cos(angle) * DOCK_END, z: Math.sin(angle) * DOCK_END }, { gain: 2.5, delay: dock * 0.06 }); }
+      }
+      docks = state.docks;
+    }
+    if (resting > 0 && self.grand === 0) { sounds.play("ready"); }
+    resting = self.grand;
+    if (hud.reading() !== reading) {
+      reading = hud.reading();
+      sounds.play("book");
     }
     cooldown = Math.max(0, cooldown - passed);
     if (!self.alive) { mix = ""; waiting = null; }
@@ -420,14 +504,26 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       const mine = id === room.sessionId;
       const px = predict.value(player, "x");
       const py = predict.value(player, "y");
+      if (player.alive === down.has(id)) {
+        if (player.alive) { down.delete(id); } else { down.add(id); }
+        if (player.alive) { sounds.play("respawn", { x: px, z: py }); } else { fell(px, py, "knocked"); }
+      }
       wizards.get(id)?.updateWizard(dt, px, py, mine ? facing : predict.value(player, "aim"), player.alive, player.frozen > 0, player.slow > 0, player.shield > 0, effects);
       if (player.alive && player.dizzy > 0 && Math.random() < dt * 3) { hud.float("?", ELEMENT_COLORS.v, px, 1.8, py, 30); }
     }
     for (const [id, zone] of state.zones) {
       effects.moveZone(id, predict.value(zone, "x"), predict.value(zone, "y"));
+      sounds.zone(id, zone.kind, predict.value(zone, "x"), predict.value(zone, "y"));
       decoys.get(id)?.updateWizard(dt, zone.x, zone.y, Math.PI / 2, true, false, false, false, effects);
     }
     for (const [id, monster] of state.monsters) {
+      if (monster.windup !== winding.has(id)) {
+        if (monster.windup) {
+          winding.add(id);
+          // a Spitter's comes with its goo
+          if (monster.kind !== "spitter") { sounds.play(monster.kind === "popper" ? "fuse" : `say_${monster.kind}`, { x: monster.x, z: monster.y }); }
+        } else { winding.delete(id); }
+      }
       monsters.get(id)?.updateMonster(dt, predict.value(monster, "x"), predict.value(monster, "y"), monster.windup, monster.frozen, monster.slowed, monster.shield > 0, effects);
       if (monster.lost && Math.random() < dt * 1.5) {
         const actor = monsters.get(id);
@@ -450,6 +546,8 @@ async function play(scene: GameScene, hud: ReturnType<typeof createHud>, idle: (
       if (!player) { return null; }
       return { x: predict.value(player, "x"), z: predict.value(player, "y"), angle: id === room.sessionId ? facing : predict.value(player, "aim") };
     }, room.sessionId);
+    sounds.listen(x, y);
+    sounds.update(dt);
     // look a little ahead, toward the mouse
     const lead = self.alive ? 0.12 : 0;
     scene.update(dt, x + (aim.x - x) * lead, y + (aim.z - y) * lead, 8);

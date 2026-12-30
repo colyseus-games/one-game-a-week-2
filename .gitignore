@@ -1,6 +1,7 @@
 node_modules
 dist
 .smoke
+.sounds
 .colyseus-cloud.json
 .devmode.json
 .env*

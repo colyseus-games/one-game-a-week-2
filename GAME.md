@@ -146,7 +146,17 @@ Inside Discord's phone app the HUD, buttons and menus keep out of the safe area 
 while the island still fills the screen.
 
 **Later, if people ask:** PvP and team lobbies, more elements (void), perks between waves, parkour
-islands, levelling up. Sound isn't in yet either.
+islands, levelling up. Music isn't in yet either.
+
+**Sound:** everything is heard from where it happens: from its side, quieter and duller with distance. The ears are your
+wizard's. A spell sounds like all of its elements, the main one loudest, and bigger ones are deeper. Drums at a dock tell
+where the next pack lands, monsters speak up before they hit, and what lasts (flames, twisters, balls in flight, the
+cauldron) hums from where it is. Only the buttons, the mix and the wave jingles are in your head. M or the button at the
+top right turns sound off, which is remembered.
+- `scripts/sound/bake.py` makes every sound out of layers of CC0 recordings: one recipe each, with how loud it is. Run it
+  with a sound's name to change one. It writes `public/assets/sounds/` and `src/client/sounds.json`
+- `src/client/sounds.ts` places and plays them. A new sound is a recipe, and a `sounds.play(name, { x, z })`; a new element
+  also needs `cast_` and `pick_` recipes, and a new monster `say_` and `die_`
 
 ## Art direction
 
