@@ -1,4 +1,6 @@
-# Oops, All Wizards
+# MagiCo
+
+Short for "Magic Company", and called "Oops, All Wizards" until day 3. Written MagiCo, capital M and C.
 
 ## The game
 
@@ -262,6 +264,8 @@ camera, tilted 55° down, following their wizard and showing about 20 m across
   `node scripts/spells/shoot.mjs ffw@0.2 hail@1.5` draws spells into `.smoke/spells.png`, to judge them without playing
 - **Code:** island, outlines, loose bits of spells, and squash-and-stretch on every hit
 - **Letters:** Lilita One, white or a palette color with an outline
+- **Logo:** `public/assets/logo.webp`, for the menu and the cover: a hat on the M, a star for the dot of the i, a moon for the C and a crystal
+  ball for the o. Drawn in `scripts/logo/index.html`, saved by `node scripts/logo/shoot.mjs`. The hat alone is the page's icon, `icon.svg`
 
 **Everything is alive:** nothing in this world stands still or slides around like a chess piece. New things should join in.
 - **Creatures** move by themselves in `src/client/animate.ts`, made up from how fast they go: no clips. Each model has a row in

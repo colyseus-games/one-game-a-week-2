@@ -1,6 +1,6 @@
 ## Title
 
-Oops, All Wizards
+MagiCo
 
 ## Short description
 

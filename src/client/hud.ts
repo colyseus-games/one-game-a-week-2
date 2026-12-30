@@ -1,4 +1,4 @@
-import { Container, Graphics, Text, type Application, type FederatedPointerEvent, type Point } from "pixi.js";
+import { Container, Graphics, Sprite, Text, Texture, type Application, type FederatedPointerEvent, type Point } from "pixi.js";
 import { ALLIES, type AllyKind } from "../shared/allies.js";
 import { BIOMES } from "../shared/biomes.js";
 import { CAULDRON_HP, DOCK_END, WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
@@ -25,6 +25,37 @@ export const loadFont = async () => {
   const font = new FontFace(FONT, "url(assets/lilita-one.woff2)");
   document.fonts.add(await font.load());
 };
+
+const logoImage = new Image();
+export const loadLogo = () => {
+  logoImage.src = "assets/logo.webp";
+  return logoImage.decode();
+};
+
+/** The name of the game, swaying a little, with sparks rising off it. */
+function makeLogo(width: number) {
+  const logo = new Container();
+  const picture = new Sprite(Texture.from(logoImage));
+  picture.anchor.set(0.5);
+  picture.setSize(width, width * logoImage.height / logoImage.width);
+  const colors = [0xffffff, ...ELEMENTS.map((element) => ELEMENT_COLORS[element])];
+  const sparks = colors.map((color) => new Graphics().star(0, 0, 4, 9, 3).fill(color).stroke({ color: INK, width: 2.5, join: "round" }));
+  logo.addChild(picture, ...sparks);
+  logo.onRender = () => {
+    const now = performance.now() / 1000;
+    logo.rotation = Math.sin(now * 1.3) * 0.015;
+    sparks.forEach((spark, i) => {
+      const life = now / 2.6 + i / sparks.length;
+      const age = life % 1;
+      // somewhere else each time, spread by the golden ratio
+      const spot = (Math.floor(life) * 0.618 + i * 0.382) % 1;
+      spark.position.set((spot - 0.5) * width * 0.94, picture.height * (0.3 - age * 0.65));
+      spark.rotation = age * 2;
+      spark.scale.set(Math.sin(age * Math.PI) * (0.7 + (i % 3) * 0.25));
+    });
+  };
+  return logo;
+}
 
 /** White letters with an ink outline, so they read on anything. */
 export function label(size: number, fill = 0xffffff, text = "") {
@@ -243,9 +274,10 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
     showMenu: (message: string, have: string, onPlay: () => void, onCampaign: () => void) => open(() => {
       const tall = upright();
       const menu = new Container();
-      const title = label(78, 0xffc933, tall ? "Oops,\nAll Wizards" : "Oops, All Wizards");
-      title.y = tall ? -303 : -205;
-      title.rotation = -0.03;
+      const logoW = tall ? 420 : flat() ? 290 : 430;
+      const logoH = logoW * logoImage.height / logoImage.width;
+      const logo = makeLogo(logoW);
+      logo.y = (tall ? -212 : -148) - logoH / 2;
       const tagline = label(23, 0xffffff, message || `Protect the cauldron.${tall ? "\n" : " "}Try not to hit your friends. You will.`);
       tagline.y = tall ? -190 : -135;
       const back = board(tall ? 430 : 860, tall ? 400 : 260);
@@ -280,8 +312,11 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       journey.position.set(68, tall ? 320 : 200);
       menu.addChildAt(back, 0);
       menu.addChildAt(rows, 1);
-      menu.addChild(title, tagline, how, play, journey);
-      show(menu, tall ? 460 : 900, tall ? 800 : 520);
+      menu.addChild(logo, tagline, how, play, journey);
+      const top = logo.y - logoH / 2 - 8;
+      const bottom = tall ? 362 : 240;
+      menu.pivot.y = (top + bottom) / 2;
+      show(menu, tall ? 460 : 900, bottom - top);
     }),
     /** The campaign begins with one element. `have` are those to choose from, and `mastered` those whose wizard is beaten. */
     showStart: (have: string, mastered: string, onPick: (element: Element) => void, onBack: () => void) => open(() => {

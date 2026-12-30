@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <base href="/" />
+    <title>Logo</title>
+    <style>
+      @font-face { font-family: "Lilita One"; src: url(assets/lilita-one.woff2); }
+      body { margin: 0; overflow: hidden; }
+      svg { display: block; font-family: "Lilita One"; }
+    </style>
+  </head>
+  <body>
+    <svg width="1200" height="560" viewBox="-6 -22 1212 565.6" stroke-linejoin="round" stroke-linecap="round">
+      <defs>
+        <!-- two-step shading, like everything else in the game -->
+        <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="0" y1="-220" x2="16" y2="10">
+          <stop offset="0.36" stop-color="#ffe680" /><stop offset="0.36" stop-color="#ffc933" />
+          <stop offset="0.74" stop-color="#ffc933" /><stop offset="0.74" stop-color="#ff9a2c" />
+        </linearGradient>
+        <path id="star" d="M0-50 14-17 49-14 22 9 31 43 0 24-31 43-22 9-49-14-14-17Z" />
+        <path id="spark" d="M0-40Q5-5 40 0 5 5 0 40-5 5-40 0-5-5 0-40Z" />
+        <!-- the outline of the whole word: each part is only its shape, stroked in rings below -->
+        <g id="shape">
+          <g id="letters"></g>
+          <use href="#star" transform="translate(646 124) rotate(12) scale(1.12)" />
+          <path transform="translate(801 258) rotate(-14)" d="M79-84A115 115 0 1 0 79 84 88 88 0 1 1 79-84Z" />
+          <circle cx="1010" cy="290" r="92" />
+          <path transform="translate(158 158) rotate(-20)" d="M-140 24Q-90-8-66-12L-34-118Q-24-150 24-140L58-108 14-96 62-12Q100-6 132 24 60 52 0 52-70 52-140 24Z" />
+          <path d="M1042 196 1110 82 1132 96 1068 210Z" />
+        </g>
+      </defs>
+
+      <use href="#shape" fill="#1e1430" stroke="#1e1430" stroke-width="66" />
+      <circle cx="801" cy="258" r="145" fill="#1e1430" />
+      <use href="#shape" fill="#8e44ec" stroke="#8e44ec" stroke-width="48" />
+      <circle cx="801" cy="258" r="136" fill="#8e44ec" />
+      <use href="#shape" fill="#1e1430" stroke="#1e1430" stroke-width="26" />
+
+      <!-- the wand, behind the o -->
+      <path d="M1042 196 1110 82 1132 96 1068 210Z" fill="#9a6240" />
+      <path d="M1096 105 1110 82 1132 96 1118 119Z" fill="#f4f1e8" />
+
+      <g id="gold-letters" fill="url(#gold)"></g>
+      <use href="#star" transform="translate(646 124) rotate(12) scale(1.12)" fill="#5dff8f" />
+      <use href="#star" transform="translate(642 118) rotate(12) scale(0.55)" fill="#c4ffd6" />
+
+      <!-- the C is a moon -->
+      <g transform="translate(801 258) rotate(-14)">
+        <path d="M79-84A115 115 0 1 0 79 84 88 88 0 1 1 79-84Z" fill="#f4f1e8" />
+        <path d="M79 84A115 115 0 0 1-104 48 122 122 0 0 0 30 84 88 88 0 0 0 79 84Z" fill="#b9a8e8" />
+        <g fill="#cfc2ee"><circle cx="-78" cy="-22" r="14" /><circle cx="-56" cy="30" r="9" /><circle cx="-38" cy="-78" r="9" /></g>
+        <use href="#star" transform="translate(50 2) rotate(14) scale(0.8)" fill="#ffc933" stroke="#1e1430" stroke-width="28" paint-order="stroke" />
+      </g>
+
+      <!-- the o is a crystal ball with something going on inside -->
+      <g transform="translate(1010 290)">
+        <circle r="92" fill="#2e9bff" />
+        <path d="M-89-24A92 92 0 0 1 89-24 98 98 0 0 0-89-24Z" fill="#b8f3ff" />
+        <path d="M-84 38A92 92 0 0 0 84 38 100 100 0 0 1-84 38Z" fill="#1b62c4" />
+        <circle r="50" fill="#1e1430" />
+        <path d="M2 2C10-10 24 4 12 16-6 30-32 10-22-14-10-42 34-38 38-4" fill="none" stroke="#ff8ae2" stroke-width="11" />
+        <ellipse cx="-50" cy="-52" rx="19" ry="10" transform="rotate(-44 -50 -52)" fill="#fff" />
+      </g>
+
+      <!-- the hat on the M -->
+      <g transform="translate(158 158) rotate(-20)">
+        <path d="M-140 24Q-90-8 0-10 90-8 132 24 60 52 0 52-70 52-140 24Z" fill="#8e44ec" stroke="#1e1430" stroke-width="9" />
+        <path d="M-70 14-34-118Q-24-150 24-140L58-108 14-96 66 14Q0 34-70 14Z" fill="#b06bff" stroke="#1e1430" stroke-width="9" />
+        <path d="M14-96 58-108 24-140Q8-143-6-140 4-120-2-100L20 24Q46 21 62 13Z" fill="#8e44ec" />
+        <path d="M-70 14-61-18Q0 0 52-17L66 14Q0 34-70 14Z" fill="#ffc933" stroke="#1e1430" stroke-width="9" />
+        <use href="#star" transform="translate(-8 -56) rotate(16) scale(0.5)" fill="#ffc933" />
+      </g>
+
+      <!-- what kind of company -->
+      <g transform="translate(838 462) rotate(-3)">
+        <path d="M-262-26H262L238 6 262 40H-262L-238 6Z" fill="#5a2aa8" stroke="#1e1430" stroke-width="12" />
+        <rect x="-218" y="-40" width="436" height="76" rx="12" fill="#8e44ec" stroke="#1e1430" stroke-width="12" />
+        <text y="18" text-anchor="middle" font-size="56" textLength="380" fill="#fff" stroke="#1e1430" stroke-width="12" paint-order="stroke">Magic Company</text>
+      </g>
+
+      <!-- what the wand is letting out -->
+      <g stroke="#1e1430" stroke-width="13" paint-order="stroke">
+        <use href="#spark" transform="translate(1126 72) scale(1.35)" fill="#fff" />
+        <use href="#spark" transform="translate(1030 92) scale(0.6)" fill="#ffd23f" />
+        <use href="#spark" transform="translate(1158 180) scale(0.6)" fill="#5dff8f" />
+        <use href="#spark" transform="translate(962 126) scale(0.45)" fill="#ff8ae2" />
+        <use href="#spark" transform="translate(330 96) scale(0.75)" fill="#b8f3ff" />
+        <use href="#spark" transform="translate(48 330) scale(0.7)" fill="#ff8ae2" />
+        <use href="#spark" transform="translate(262 462) scale(0.6)" fill="#ff6b2c" />
+      </g>
+    </svg>
+    <script type="module">
+      await document.fonts.load('300px "Lilita One"');
+      // M, a, g and an i without its dot: the star is that
+      const at = [["M", 78, 390, 300, -5], ["a", 338, 368, 270, -2], ["g", 474, 364, 270, 1], ["ı", 612, 362, 270, 2]];
+      const text = at.map(([letter, x, y, size, turn]) => `<text transform="translate(${x} ${y}) rotate(${turn})" font-size="${size}">${letter}</text>`).join("");
+      for (const id of ["letters", "gold-letters"]) { document.getElementById(id).innerHTML = text; }
+      document.documentElement.dataset.ready = "true";
+    </script>
+  </body>
+</html>

@@ -20,7 +20,7 @@ import { createFriend, createMonster, createWizard, type FriendActor, type Monst
 import { device } from "./device.js";
 import { createEffects, type Effects } from "./effects.js";
 import { endpoint, markConnected } from "./endpoint.js";
-import { createHud, loadFont } from "./hud.js";
+import { createHud, loadFont, loadLogo } from "./hud.js";
 import { createLoading } from "./loading.js";
 import { ELEMENT_COLORS, loadModels, robeOf } from "./models.js";
 import { createScene, type GameScene } from "./scene.js";
@@ -63,7 +63,7 @@ function axis(negative: string[], positive: string[]): -1 | 0 | 1 {
 }
 
 async function main() {
-  await Promise.all([loadModels((share) => loading.progress(share * 0.7)), loadFont()]);
+  await Promise.all([loadModels((share) => loading.progress(share * 0.7)), loadFont(), loadLogo()]);
   const scene = await createScene();
   loading.progress(0.85);
   scene.update(0, 0, 0); // points the camera

@@ -1,4 +1,6 @@
-# Oops, All Wizards
+# MagiCo
+
+<img src="public/assets/logo.webp" alt="MagiCo, Magic Company" width="480" />
 
 One to four wizards protect a cauldron from five waves of monsters, with spells that hit everyone, friends included.
 

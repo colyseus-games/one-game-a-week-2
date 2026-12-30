@@ -1,6 +1,6 @@
 {
   "private": true,
-  "name": "weekly-game",
+  "name": "magico",
   "version": "0.1.0",
   "description": "A multiplayer game built in a week by the Colyseus community",
   "type": "module",
