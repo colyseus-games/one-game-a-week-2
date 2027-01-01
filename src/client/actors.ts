@@ -5,6 +5,8 @@ import { createRig, type Mood } from "./animate.js";
 import type { Effects } from "./effects.js";
 import { ELEMENT_COLORS, ROBES, glow, makeModel, part, type ModelName } from "./models.js";
 import { SWAMP_Y } from "./scene.js";
+import { dressUp, robeColors } from "./wardrobe.js";
+import { readLook } from "../shared/items.js";
 import { landed } from "./scenery.js";
 import { lookOf, spellMaterial } from "./shaders.js";
 
@@ -35,8 +37,9 @@ interface Doll {
 const CLIMB = 0.75;
 
 /** Anything that walks: it squashes when it's hit, and hops when it's pushed. How it moves its limbs is in animate.ts. */
-function createActor(root: Container3D, name: ModelName, robe: number, height: number, turnSpeed: number, big = 1) {
-  const model = makeModel(name, root, robe);
+function createActor(root: Container3D, name: ModelName, robe: number, height: number, turnSpeed: number, big = 1, look = "") {
+  const model = makeModel(name, root, robe, look ? robeColors(readLook(look)) : undefined);
+  const shining = look ? dressUp(model, readLook(look)) : null;
   const rig = createRig(model, name, height);
   const [hat, handL, handR, footL, footR] = ["Hat", "HandL", "HandR", "FootL", "FootR"].map((each) => rig.joints.get(each));
   let squash = 0;
@@ -93,7 +96,7 @@ function createActor(root: Container3D, name: ModelName, robe: number, height: n
   }
 
   return {
-    model, rig, height,
+    model, rig, height, shining,
     /** `turn` is where it faces: 0 is +Z. */
     x: 0, z: 0, y: 0, speed: 0, turn: 0,
     squash(strength: number) {
@@ -316,11 +319,12 @@ function sparkle(color: number) {
   return sparkles.get(color);
 }
 
-export function createWizard(root: Container3D, robe: number) {
-  const actor = createActor(root, "wizard", robe, 1.8, 18);
+/** `look` is what they wear, as in the state. Without it, `robe` is the color of everything. */
+export function createWizard(root: Container3D, robe: number, look = "") {
+  const actor = createActor(root, "wizard", robe, 1.8, 18, 1, look);
   let out = false;
-  const staff: Mesh3D[] = [];
-  actor.rig.joints.get("Tip").node.traverse((node) => { if (node instanceof Mesh3D) { staff.push(node); } });
+  const staff: Mesh3D[] = actor.shining ?? [];
+  if (!actor.shining) { actor.rig.joints.get("Tip").node.traverse((node) => { if (node instanceof Mesh3D) { staff.push(node); } }); }
   let held = "";
 
   return Object.assign(actor, {
@@ -360,9 +364,9 @@ const FRIENDS: Record<AllyKind, { model: ModelName; height: number }> = {
   snowmen: { model: "snowman", height: 1.8 }, clones: { model: "wizard", height: 1.8 }, golem: { model: "golem", height: 2.3 },
 };
 /** Someone a grand spell called for. */
-export function createFriend(root: Container3D, kind: AllyKind, robe: number) {
+export function createFriend(root: Container3D, kind: AllyKind, robe: number, look = "") {
   const { model, height } = FRIENDS[kind];
-  const actor = createActor(root, model, robe, height, 10);
+  const actor = createActor(root, model, robe, height, 10, 1, kind === "clones" ? look : "");
   const [wingL, wingR, tail] = ["HandL", "HandR", "Tail"].map((each) => actor.rig.joints.get(each)?.node);
   let facing: number | null = null;
   let staring = 0;

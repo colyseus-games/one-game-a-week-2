@@ -94,10 +94,17 @@ export async function loadModels(onProgress = (_share: number) => {}) {
   }));
 }
 
-/** `robe` is the player's color, for wizards. */
-export function makeModel(name: ModelName, parent: Container3D, robe = -1): Model3D {
+/** What a robe or a hat is made of: one material for each color. */
+export function clothOf(color: number): BaseMaterial3D {
+  const key = `cloth${color}`;
+  if (!materials.has(key)) { materials.set(key, toon(color)); }
+  return materials.get(key);
+}
+
+/** `robe` is the player's color, for wizards. With `cloth`, they have colors of their own. */
+export function makeModel(name: ModelName, parent: Container3D, robe = -1, cloth?: { robe: number; trim: number }): Model3D {
   const model = new Model3D({ source: sources.get(name), parent });
-  model.materials = (material) => dress(material, robe, !THIN.includes(name), WIND[name] ?? 0, SCENIC.includes(name));
+  model.materials = (material) => cloth && (material.label === "robe" || material.label === "trim") ? clothOf(cloth[material.label]) : dress(material, robe, !THIN.includes(name), WIND[name] ?? 0, SCENIC.includes(name));
   return model;
 }
 

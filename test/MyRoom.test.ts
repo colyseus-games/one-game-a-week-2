@@ -516,6 +516,94 @@ describe("testing your Colyseus app", () => {
     assert.strictEqual(other.state.players.get(again.sessionId).waves, waves + 2);
   });
 
+  /** A wizard made from the menu, with the clock in our hands. */
+  async function adventure(key = `hero${Math.random()}`.padEnd(48, "h")) {
+    const ask = async (what: object) => (await colyseus.http.post("/heroes", { body: { key, ...what } } as any) as any).data;
+    const room = await colyseus.createRoom<MyRoomState>("my_room", {}) as any as MyRoom;
+    const join = async () => {
+      const client = await colyseus.connectTo(room as any, { key });
+      client.onMessage("*", () => {});
+      return { client, player: room.state.players.get(client.sessionId), wizard: room.wizards.get(client.sessionId) };
+    };
+    const step = (seconds: number) => { for (let i = 0; i < seconds * 30; i++) { (room as any).step({ dt: 1 / 30 }); } };
+    return { ask, room, join, step, key };
+  }
+  const LOOK = { hat: 1, hatColor: 2, cloak: 3, cloakColor: 4, staff: 1 };
+
+  it("makes wizards, and refuses those that make no sense", async () => {
+    const { ask, join } = await adventure();
+    assert.deepStrictEqual((await ask({})).heroes, []);
+    assert.deepStrictEqual((await ask({ create: { name: [0, 99], look: LOOK } })).heroes, []);
+    assert.deepStrictEqual((await ask({ create: { name: [0, 1], look: { ...LOOK, hat: 1.5 } } })).heroes, []);
+    await ask({ create: { name: [0, 1], look: LOOK } });
+    const { heroes, playing } = await ask({ create: { name: [1, 1], look: LOOK } });
+    assert.deepStrictEqual([heroes.length, playing], [2, 2]);
+    assert.strictEqual((await ask({ play: 1 })).playing, 1);
+    const { player, wizard } = await join();
+    assert.deepStrictEqual([player.name, player.look, player.level], ["Fizzle Bogfoot", "1,2,3,4,1", 1]);
+    assert.strictEqual(wizard.hero.id, 1);
+    for (let i = 0; i < 12; i++) { await ask({ create: { name: [1, 1], look: LOOK } }); }
+    assert.strictEqual((await ask({})).heroes.length, 8);
+  });
+
+  it("gives everyone an item when somebody picks one up, and keeps experience and items", async () => {
+    const { ask, room, join, step, key } = await adventure();
+    const { client, player, wizard } = await join();
+    const other = await colyseus.connectTo(room as any, {});
+    other.onMessage("*", () => {});
+    room.dropLoot(0, 12);
+    Object.assign(player, { x: 0, y: 12 });
+    step(0.1);
+    assert.strictEqual(room.state.loot.size, 0);
+    assert.deepStrictEqual([...room.wizards.values()].map(({ hero }) => hero.bag.length), [1, 1]);
+    room.reward(150);
+    assert.deepStrictEqual([player.level, player.xp, player.maxHp], [2, 35, 103]);
+    client.send("gear", { do: "wear", item: 1 });
+    await until(room, "it's on", () => Object.keys(wizard.hero.worn).length === 1);
+    room.reward(10);
+    await client.leave();
+    await until(room, "they left", () => room.wizards.size === 1);
+    const { heroes } = await ask({ key });
+    assert.deepStrictEqual([heroes[0].level, heroes[0].xp, Object.keys(heroes[0].worn).length], [2, 60, 1]);
+    const again = await join();
+    assert.strictEqual(again.player.level, 2);
+  });
+
+  it("hurts monsters more with items, never friends, and sets things off", async () => {
+    const { room, join, step } = await adventure();
+    const { client, player, wizard } = await join();
+    const friend = await colyseus.connectTo(room as any, {});
+    friend.onMessage("*", () => {});
+    const other = room.state.players.get(friend.sessionId);
+    room.state.props.clear();
+    room.solids = [];
+    // twice the damage, every hit critical, and everything beaten explodes
+    const mods: [string, number][] = [["power", 100], ["crit", 100], ["kill_shards", 100], ["life", 50]];
+    wizard.hero.bag.push({ id: 900, kind: "staff", base: 0, rarity: 2, level: 1, mods });
+    client.send("gear", { do: "wear", item: 900 });
+    await until(room, "the staff is in hand", () => player.maxHp === 150);
+    const place = () => { Object.assign(player, { x: 0, y: 10 }); Object.assign(other, { x: 6, y: 10.5 }); };
+    place();
+    const near = room.addBeast("shellback", 6, 9);
+    const far = room.addBeast("shellback", 6, 7);
+    for (const beast of [near, far]) { beast.rests = Infinity; beast.body.frozen = 60; beast.state.hp = beast.state.full = 300; }
+    near.state.hp = 50;
+    const before = other.hp;
+    room.cast(client.sessionId, "d", false, 6, 10);
+    step(0.1);
+    assert.strictEqual(near.state.hp, 50, "out of a scythe's reach");
+    wizard.ready = 0;
+    place();
+    near.body.frozen = 0; // or it bursts by itself, and that hurts friends
+    room.cast(client.sessionId, "f", false, 6, 10);
+    for (let i = 0; i < 20 && room.beasts.has(near.id); i++) { step(1 / 30); }
+    assert.ok(!room.beasts.has(near.id), "15 damage, doubled twice");
+    assert.strictEqual(other.hp, before - 15);
+    step(0.5);
+    assert.ok(far.state.hp <= 300 - 40, `the shards hit with double damage too: ${far.state.hp}`);
+    assert.strictEqual(other.hp, before - 15, "and leave friends alone");
+  });
+
   it("ignores casts that make no sense", async () => {
     const { room, ana, b } = await twoWizards();
     for (const message of [null, { mix: "ffff", x: 6, y: 0 }, { mix: "x", x: 6, y: 0 }, { mix: "f", x: NaN, y: 0 }, { mix: "f", x: "6", y: 0 }]) { ana.send("cast", message); }

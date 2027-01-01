@@ -13,7 +13,8 @@ export interface Body {
   /** Standing on an ice rink, which the server decides. */
   ice: boolean;
 }
-export interface WizardBody extends Body { alive: boolean; }
+/** `speed` is how much faster they walk than an ordinary wizard, which is 1. */
+export interface WizardBody extends Body { alive: boolean; speed: number; }
 export interface MoveInputLike { moveX: number; moveY: number; }
 
 const clamp = (value: number, min: number, max: number) => (value < min ? min : value > max ? max : value);
@@ -96,5 +97,5 @@ export function stepWizard(wizard: WizardBody, input: MoveInputLike, dt: number,
   if (!wizard.alive) { return; }
   // confused wizards walk backwards
   const scale = (input.moveX !== 0 && input.moveY !== 0 ? Math.SQRT1_2 : 1) * (wizard.dizzy > 0 ? -1 : 1);
-  moveBody(wizard, input.moveX * scale, input.moveY * scale, WIZARD_SPEED, WIZARD_R, dt, solids);
+  moveBody(wizard, input.moveX * scale, input.moveY * scale, WIZARD_SPEED * wizard.speed, WIZARD_R, dt, solids);
 }

@@ -1,6 +1,7 @@
 // Draws creatures moving, eight frames each, into .smoke/actors.png: node scripts/actors/shoot.mjs wizard.walk bogling.hit boss.walk.15
 // A name is wizard, a monster or a friend. What it does is walk, away or side (wizards), hit, stand, climb (monsters), cheer, glum, dizzy or out, and the
-// last number is the hundredths of a second between two frames. Needs Chrome or Chromium.
+// last number is the hundredths of a second between two frames. A wizard in other clothes is their look, as in 1-4-1-0-2.walk.
+// Needs Chrome or Chromium.
 import { existsSync, mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { createServer } from "vite";

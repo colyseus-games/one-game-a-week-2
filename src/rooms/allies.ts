@@ -61,7 +61,7 @@ export function createAllies(room: MyRoom) {
         // out of the pot, and of whatever stands there
         moveBody(body, 0, 0, 0, radius, 0, room.solids);
         const id = `a${++ids}`;
-        const state = new Ally({ kind, x: body.x, y: body.y, hp, robe: room.wizards.get(by)?.player.robe ?? 0 });
+        const state = new Ally({ kind, x: body.x, y: body.y, hp, robe: room.wizards.get(by)?.player.robe ?? 0, look: room.wizards.get(by)?.player.look ?? "" });
         room.state.allies.set(id, state);
         friends.set(id, { id, kind, state, body, by, ends: room.time + seconds, next: room.time + 0.6 + i * 0.25, circle: angle });
       }

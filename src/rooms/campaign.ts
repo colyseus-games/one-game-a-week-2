@@ -1,5 +1,5 @@
 import { BIOMES, CAMPS, layoutOf } from "../shared/biomes.js";
-import { ARCHMAGE_HP_EACH, BURSTS, CAULDRON_HP, CAULDRON_R, ISLAND_R, STAR_RADIUS, STAR_SECONDS, WIZARD_HP, WIZARD_R, type BurstKind } from "../shared/constants.js";
+import { ARCHMAGE_HP_EACH, BURSTS, CAULDRON_HP, CAULDRON_R, ISLAND_R, STAR_RADIUS, STAR_SECONDS, WIZARD_R, type BurstKind } from "../shared/constants.js";
 import { onLand } from "../shared/movement.js";
 import { PROPS } from "../shared/scenery.js";
 import { ELEMENTS, ICE_RADIUS, POUCH, RADIUS, SELF_RADIUS, STEAM_RADIUS, fromCaster, place, solve, type Element, type Placed } from "../shared/spells.js";
@@ -24,6 +24,8 @@ const CHASE = 20;
 /** The cauldron warms whoever is within this distance: health, twice a second. */
 const WARMTH = 4;
 const WARMS = 5;
+/** Experience for a land. */
+const WON = 120;
 /** Seconds between two jumps of a wizard through nowhere. */
 const BLINKS = 8;
 
@@ -175,6 +177,7 @@ export function createCampaign(room: MyRoom) {
       if (!wizard.player.known.includes(element)) { wizard.player.known += element; }
       wizard.player.pouch = [...wizard.player.pouch].filter((each) => each !== element).join("");
     }
+    room.reward(WON);
     state.phase = "break";
     state.next = upcoming();
     leaves = room.time + TRAVEL;
@@ -210,7 +213,7 @@ export function createCampaign(room: MyRoom) {
       }
       if (time >= nextWarmth) {
         nextWarmth = time + 0.5;
-        if (!boss) { for (const { player } of standing()) { if (Math.hypot(player.x, player.y) < WARMTH) { player.hp = Math.min(WIZARD_HP, player.hp + WARMS); } } }
+        if (!boss) { for (const { player } of standing()) { if (Math.hypot(player.x, player.y) < WARMTH) { player.hp = Math.min(player.maxHp, player.hp + WARMS); } } }
       }
       if (state.phase === "break") {
         state.countdown = Math.max(0, Math.ceil(leaves - time));
@@ -229,6 +232,7 @@ export function createCampaign(room: MyRoom) {
       if (time >= bossAt) { summonBoss(); }
     },
     opened(x: number, y: number) {
+      room.dropLoot(x, y);
       if (!loot(4 + room.wizards.size, x, y, 1.5)) { room.addZone("star", x, y, STAR_SECONDS, STAR_RADIUS); }
     },
     /** Every time somebody is knocked out, some of the brew goes to bring them back. */

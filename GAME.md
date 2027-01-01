@@ -7,6 +7,8 @@ Short for "Magic Company", and called "Oops, All Wizards" until day 3. Written M
 **Goal:** 1 to 4 wizards protect a cauldron on a floating swamp island through 5 waves of monsters. A run lasts 5 to 8
 minutes. Survive wave 5 and everyone wins; if the cauldron breaks, everyone loses.
 
+**Wizards of your own:** every player makes wizards who level up, find items and stay on their account. See [Wizards and items](#wizards-and-items).
+
 **Two ways to play**, two buttons on the menu: Play is the cauldron's defence, which most of this page is about, and
 Campaign is a journey through ten lands (below). They're rooms of their own, `my_room` and `campaign`, with the same code.
 
@@ -123,7 +125,7 @@ spell isn't ready.
 
 **Controls:** WASD (or arrows) moves, also while casting. The mouse aims. Q Fire, E Water, R Frost, F Life, X Shield, C Death
 and V Illusion are all in reach of the walking hand; T Storm, G Earth and Z Void come later. 1 to 9 and 0 add the same elements in that order. Left click casts, right
-click self-casts, Space clears the queue, B opens the book of grand spells. The ground shows what a left click would cover. A click during the
+click self-casts, Space clears the queue, B opens the book of grand spells, I the bag, and the wheel zooms. The ground shows what a left click would cover. A click during the
 cooldown casts as soon as it's over.
 
 **Wind-up:** a cast shows on the caster's own screen at the click, before the server answers: raised hands around a lump of
@@ -143,7 +145,7 @@ still become stays where it is with the pressed elements lit, and the others tur
 turns green. While the star is gold, one card is a grand spell, with a gold name. Cards never move. What's useful is worked out from the spell rules, not listed per spell
 (`src/client/advice.ts`), so new elements join in by themselves.
 
-**Health:** wizards have 100, the cauldron 300. The cauldron gets 40 back after every wave. At zero health or off the edge, a wizard respawns beside the cauldron
+**Health:** wizards have 100 (more with levels and items), the cauldron 300. The cauldron gets 40 back after every wave. At zero health or off the edge, a wizard respawns beside the cauldron
 after 3 s. Walking stops at the edge; only pushes and ice send anyone over it. Monsters pushed off the edge die.
 
 **Monsters** walk to the cauldron, but chase wizards within 4 m. Every attack has a short windup to get away from:
@@ -224,8 +226,33 @@ so it shows at once and keeps moving while shaders compile; `src/client/loading.
 A new element needs a row in `BIOMES` and a landmark in `src/client/landmarks.ts`. `node scripts/lands/shoot.mjs f w` draws lands
 with their wizards into `.smoke/lands.png`.
 
-**Later, if people ask:** PvP and team lobbies, perks between waves, parkour
-islands, levelling up. Music isn't in yet either.
+## Wizards and items
+
+Numbers and tables are in `src/shared/items.ts`, saving in `src/heroes.ts`, what they do in a run in `src/rooms/MyRoom.ts`.
+
+- **Wizards:** up to 8 for each player, saved with the account (or the guest). The first Play asks to make one: a name put together
+  from two lists (so nobody reads what others typed), hat, cloak, a color for each, and staff. Each has their own level and items.
+  Unlocked elements belong to the player, so a new wizard starts over without losing them. Nothing deletes a wizard
+- **Levels:** up to 30. Monsters, waves and lands give experience to everyone in the room. A level is 3 health and 2% damage.
+  Monsters get 6% more health for every level their wizards have on average
+- **Items drop** from monsters (7 to 14%), after every wave, from chests, and three from every boss. Whoever walks over one
+  gets it for everyone: each player gets one of that kind and rarity, rolled for them. Winners get what's still lying around
+- **Worn:** hat, cloak, staff, amulet, two rings and a brooch. Hats, cloaks and staffs show on the wizard, in the wizard's colors
+- **Rarity:** common (cream), magic (blue), rare (gold, always with a trigger) and legendary (pink, 18 made by hand)
+- **What they do** is one table, `MODS`: plain numbers, triggers (when you beat a monster, hit critically, get hurt, cast on yourself,
+  cast, or cast a grand spell: a bang, shards, souls, lightning, healing, a shield, your star, wild magic, skeletons or a decoy),
+  and rules only legendary items have, such as one more Fire in every spell, every spell twice, or healing that hurts monsters.
+  What a trigger beats can trigger more: that's where builds come from
+- **Friends are safe from builds:** more damage only counts against monsters, and bursts from triggers never hurt wizards. An
+  ordinary spell still hits friends as hard as ever. Bigger spells and extra elements do reach them
+- **The bag** holds 24 (I, or the level in the corner), also on the results and in the menu. When it's full, the least of it melts
+  into experience. Melt does the same by hand, and asks again for rare ones
+- **Looks** are in `src/client/wardrobe.ts`, panels and item pictures in `src/client/wizards.ts`. `node scripts/actors/shoot.mjs 1-4-1-0-2.walk`
+  draws a wizard by the numbers of their look: hat, its color, cloak, its color, staff
+
+**Camera:** with a mouse it shows about 40 m, nearly the whole island, and the wheel zooms, which is remembered. Phones stay closer.
+
+**Later, if people ask:** PvP and team lobbies, a tree of skills, trading or crafting items, parkour islands. Music isn't in yet either.
 
 **Sound:** everything is heard from where it happens: from its side, quieter and duller with distance. The ears are your
 wizard's. A spell sounds like all of its elements, the main one loudest, and bigger ones are deeper. Drums at a dock tell

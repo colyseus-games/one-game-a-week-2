@@ -4,13 +4,15 @@ import type { default as server } from "../app.config.js";
 import type { ActEvent } from "../rooms/allies.js";
 import type { FoundEvent } from "../rooms/campaign.js";
 import type { GrandEvent, ZapEvent } from "../rooms/grands.js";
-import type { BoomEvent, BreakEvent, CastEvent, Hit, ShotEvent, StrikeEvent, ThreatEvent } from "../rooms/MyRoom.js";
+import type { BoomEvent, BreakEvent, CastEvent, Hit, GotEvent, ShotEvent, StrikeEvent, ThreatEvent } from "../rooms/MyRoom.js";
+import type { Roster } from "../heroes.js";
+import { RARITIES, carried, cooldownOf, itemName, sizeOf, totalsOf, type GearAction, type Hero, type Look } from "../shared/items.js";
 import type { MoveInput } from "../rooms/schema/MyRoomState.js";
 import { BIOMES } from "../shared/biomes.js";
-import { DOCK_END, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
+import { DOCK_END, type MonsterKind } from "../shared/constants.js";
 import { GRANDS, grandOf, placeGrand } from "../shared/grands.js";
 import { stepWizard } from "../shared/movement.js";
-import { AIM_RANGE, COOLDOWN, WILD_COOLDOWN, ELEMENTS, ELEMENT_RULES, type Element, MAX_MIX, RADIUS, canMix, fromCaster, place, solve, unlocked } from "../shared/spells.js";
+import { AIM_RANGE, COOLDOWN, ELEMENTS, ELEMENT_RULES, type Element, MAX_MIX, RADIUS, canMix, fromCaster, place, solve, unlocked } from "../shared/spells.js";
 import type { AllyKind } from "../shared/allies.js";
 import { SCENERY, PROPS, type PropKind } from "../shared/scenery.js";
 import { THEMES } from "../shared/waves.js";
@@ -25,6 +27,7 @@ import { createLoading } from "./loading.js";
 import { ELEMENT_COLORS, loadModels, robeOf } from "./models.js";
 import { createScene, type GameScene } from "./scene.js";
 import { createScenery, landed, solids, type Scenery } from "./scenery.js";
+import { createWizardPanels } from "./wizards.js";
 import { createWildlife, type Walker, type Wildlife } from "./wildlife.js";
 import { createTouch, type Offset } from "./touch.js";
 import { createSounds, lastWordOf, voiceOf, type SoundName } from "./sounds.js";
@@ -39,7 +42,8 @@ accountButton.addEventListener("click", () => {
 });
 
 const loading = createLoading();
-const sounds = createSounds(document.getElementById("sound") as HTMLButtonElement);
+const soundButton = document.getElementById("sound") as HTMLButtonElement;
+const sounds = createSounds(soundButton);
 
 const held = new Set<string>();
 addEventListener("keydown", (e) => held.add(e.code));
@@ -73,12 +77,30 @@ async function main() {
   const effects = createEffects(scene.view.root);
   const wildlife = createWildlife(scene.view.root, scene);
   const hud = createHud(scene.app, scene.toScreen);
+  const panels = createWizardPanels(hud);
   let started = false;
+  /** Our wizards, or null while the server doesn't say. */
+  let roster: Roster | null = null;
+  const ask = async (what: object = {}) => {
+    roster = (await client.http.post("/heroes" as any, { body: { key: account.key, ...what } } as any)).data as any as Roster;
+    return roster;
+  };
+  const current = () => roster?.heroes.find(({ id }) => id === roster.playing) ?? null;
+  /** The one that's being made, standing on the island. */
+  let model: WizardActor | null = null;
+  const pose = (look: Look | null) => {
+    model?.destroy();
+    model = look && createWizard(scene.view.root, 0, Object.values(look).join());
+    scene.closeUp(!!look);
+  };
+  const STAGE = { x: 0, z: 9.5 };
 
   // the island turns up behind the menu, and stays until there's a room
   const idle = () => {
     const dt = Math.min(0.1, scene.app.ticker.deltaMS / 1000);
-    scene.update(dt, 0, 0);
+    scene.update(dt, model ? STAGE.x : 0, model ? STAGE.z : 0);
+    model?.updateWizard(dt, STAGE.x, STAGE.z, Math.PI / 2 - 0.15, true, false, false, false, effects);
+    model?.hold("v", dt, effects);
     scene.cauldron.update(dt, effects);
     scenery.update(dt, effects);
     wildlife.update(dt, effects, [], 0, 0);
@@ -90,6 +112,7 @@ async function main() {
   scene.app.ticker.add(idle);
   loading.progress(0.95);
   await account.ready;
+  await ask().catch(console.warn);
   loading.progress(1);
   await loading.explode(() => sounds.play("popper"));
 
@@ -99,18 +122,18 @@ async function main() {
   };
   showAccount();
   // rooms know players by who they were when they joined, so start over once there's one to leave
-  account.onChange = () => { if (started) { location.reload(); } else { showAccount(); } };
+  account.onChange = () => { if (started) { location.reload(); } else { showAccount(); ask().catch(console.warn).then(() => { if (!started) { pose(null); menu(""); } }); } };
 
   /** With an element, it's the campaign that starts. */
   const start = async (element: Element | null) => {
     if (started) { return; }
     started = true;
     sounds.click();
-    removeEventListener("keydown", onEnter);
+    onEnter = null;
     accountButton.hidden = true;
     hud.showMessage("Putting on hats…");
     try {
-      await play(scene, scenery, effects, wildlife, hud, idle, element);
+      await play(scene, scenery, effects, wildlife, hud, panels, idle, element);
     } catch (e) {
       console.error(e);
       started = false;
@@ -118,20 +141,58 @@ async function main() {
       menu("Couldn't reach the swamp. Try again in a moment.");
     }
   };
-  const onEnter = (e: KeyboardEvent) => { if (e.code === "Enter" && e.target !== accountButton) { start(null); } };
-  const menu = (message: string) => {
-    addEventListener("keydown", onEnter);
-    hud.showMenu(message, have(), () => start(null), () => {
+  /** What Enter does on the panel that's open. */
+  let onEnter: (() => void) | null = null;
+  addEventListener("keydown", (e) => { if (e.code === "Enter" && !e.repeat && e.target !== accountButton) { onEnter?.(); } });
+  const create = (then: () => void, back: () => void) => {
+    accountButton.hidden = true;
+    const leave = (next: () => void) => { onEnter = null; pose(null); next(); };
+    onEnter = panels.showCreator(pose, async (name, look) => {
       sounds.click();
-      removeEventListener("keydown", onEnter);
-      hud.showStart(have(), masteredBefore(), start, () => menu(""));
-    });
+      onEnter = null;
+      await ask({ create: { name, look } }).catch(console.warn);
+      leave(then);
+    }, () => leave(back));
+  };
+  /** Nobody plays without a wizard of their own. */
+  const withWizard = (then: () => void) => {
+    sounds.click();
+    if (roster && roster.heroes.length === 0) { create(then, () => menu("")); } else { then(); }
+  };
+  const campaign = () => {
+    onEnter = null;
+    hud.showStart(have(), masteredBefore(), start, () => menu(""));
+  };
+  const wizards = () => {
+    if (!roster) { menu("Couldn't reach the swamp. Try again in a moment."); return; }
+    onEnter = null;
+    accountButton.hidden = true;
+    panels.showHeroes(roster.heroes, roster.playing, async (id) => {
+      sounds.click();
+      await ask({ play: id }).catch(console.warn);
+      if (!started) { wizards(); }
+    }, () => create(wizards, wizards), bag, () => menu(""));
+  };
+  const bag = () => {
+    const hero = current();
+    if (!hero) { wizards(); return; }
+    panels.showBag(hero, async (gear) => {
+      sounds.click();
+      await ask({ gear }).catch(console.warn);
+      if (!started) { bag(); }
+    }, wizards, false);
+  };
+  const menu = (message: string) => {
+    const hero = current();
+    showAccount(); // only here: elsewhere it would cover something
+    onEnter = () => withWizard(() => start(null));
+    hud.showMenu(message, have(), hero ? `Playing ${hero.name}, level ${hero.level}` : "", onEnter, () => withWizard(campaign), () => withWizard(wizards));
   };
   menu("");
   document.documentElement.dataset.menu = "true"; // for the smoke test
 }
 
-async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildlife: Wildlife, hud: ReturnType<typeof createHud>, idle: () => void, element: Element | null) {
+async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildlife: Wildlife, hud: ReturnType<typeof createHud>, panels: ReturnType<typeof createWizardPanels>, idle: () => void, element: Element | null) {
   const room = element ? await client.joinOrCreate("campaign", { key: account.key, start: element }) : await client.joinOrCreate("my_room", { key: account.key });
   const { state } = room;
   const wizards = new Map<string, WizardActor>();
@@ -157,7 +218,7 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
   const whereIs = (id: string) => wizards.get(id) ?? monsters.get(id) ?? decoys.get(id) ?? friends.get(id);
   /** `from` is the middle of it, or the way it went. */
   const showHits = (hits: Hit[], from?: { x: number; z: number } | { angle: number }) => {
-    for (const [id, health, push, soaked] of hits) {
+    for (const [id, health, push, soaked, crit] of hits) {
       const actor = whereIs(id);
       if (!actor) { continue; }
       actor.squash(health < 0 ? 9 : 5);
@@ -171,7 +232,7 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
       if (health < 0) { sounds.play(wizards.has(id) ? "ouch" : "hit", at, { gain: Math.min(1.2, 0.6 - health / 60) }); }
       if (health > 0) { sounds.play("heal", at); }
       if (soaked > 0) { sounds.play("block", at); }
-      if (health !== 0) { hud.float(health > 0 ? `+${health}` : `${-health}`, health > 0 ? 0x5dff8f : 0xffffff, actor.x, actor.height, actor.z, health < -40 ? 34 : 24); }
+      if (health !== 0) { hud.float(health > 0 ? `+${health}` : crit ? `${-health}!` : `${-health}`, health > 0 ? 0x5dff8f : crit ? 0xffc933 : 0xffffff, actor.x, actor.height, actor.z, (health < -40 ? 34 : 24) + (crit ? 8 : 0)); }
       if (soaked > 0) { hud.float(`${soaked} blocked`, ELEMENT_COLORS.s, actor.x, actor.height + 0.5, actor.z, 18); }
       if (id === room.sessionId && (health < 0 || push > 0)) { scene.shake(0.5); }
     }
@@ -185,7 +246,8 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
     effects.cast(event);
     sounds.cast(event);
     if (event.shape !== "ball" || event.self || monsters.has(event.by)) { thrown(event.by, event.mix, event.self); } // balls were thrown before
-    const { oops, size } = solve(event.mix);
+    const { oops } = solve(event.mix);
+    const { size } = event;
     showHits(event.hits, fromCaster(event.shape) || event.self ? { angle: event.angle } : { x: event.cx, z: event.cy });
     if (event.by === room.sessionId && event.self && event.mix.includes("o")) { sounds.play("blink", { x: event.x, z: event.y }); }
     if (event.by === room.sessionId && size > 1) { scene.shake((size - 1) * 0.9); }
@@ -284,6 +346,46 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
     if (target === room.sessionId && damage > 0) { scene.shake(0.5); }
   });
 
+  let hero: Hero | null = null;
+  let gear = totalsOf({ level: 1, worn: {} });
+  let bagOpen = false;
+  /** Our things, over the game or on the results. */
+  const showBag = () => {
+    if (!hero) { return; }
+    if (!bagOpen) { sounds.play("book"); }
+    bagOpen = true;
+    hud.bagSeen();
+    panels.showBag(hero, (action: GearAction) => { sounds.click(); room.send("gear", action); }, closeBag, state.phase === "break" || state.phase === "wave");
+  };
+  const closeBag = () => {
+    bagOpen = false;
+    sounds.click();
+    if (state.phase === "won" || state.phase === "lost") { results(); } else { hud.hidePanel(); }
+  };
+  let results = () => {};
+  hud.onBag(showBag);
+  room.onMessage("hero", (mine: Hero) => {
+    hero = mine;
+    gear = totalsOf(hero);
+    hud.wear(gear);
+    if (bagOpen) { showBag(); }
+  });
+  room.onMessage("got", ({ item, level }: GotEvent) => {
+    if (item) {
+      const { color } = RARITIES[item.rarity];
+      hud.toast(itemName(item), color, true);
+      sounds.play(item.rarity > 1 ? "wild" : "ready");
+      effects.burst(color, me.x, me.z, 6 + item.rarity * 6, 4, 0.16, 1);
+      if (item.rarity === 3) { hud.banner(itemName(item), color); }
+    }
+    if (level) {
+      hud.toast(`You are level ${level}`, 0x5dff8f, false);
+      hud.banner(`Level ${level}!`, 0xffc933);
+      sounds.play("cleared");
+      effects.burst(0xffc933, me.x, me.z, 24, 6, 0.25, 1);
+    }
+  });
+
   /** Where our wizard is drawn. */
   let me = { x: 0, z: 0 };
   // the first patch is what creates our own wizard
@@ -291,7 +393,7 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
   const self = state.players.get(room.sessionId);
   predict.reconciler(self, {
     input,
-    fields: ["x", "y", "vx", "vy", "kx", "ky", "slow", "frozen", "dizzy", "ice", "alive"],
+    fields: ["x", "y", "vx", "vy", "kx", "ky", "slow", "frozen", "dizzy", "ice", "alive", "speed"],
     step: (ctx, predicted, command) => stepWizard(predicted, command, ctx.dt, solids),
     smoothMs: 80,
     snap: 4,
@@ -303,8 +405,10 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
   const winding = new Set<string>();
   /** Those who go over the edge take a moment to reach the swamp. */
   const fell = (x: number, z: number, name: SoundName) => sounds.play(landed(x, z) ? name : "splash", { x, z }, { delay: landed(x, z) ? 0 : 0.5 });
+  const looks = new Map<string, string>();
   callbacks.onAdd("players", (player, id) => {
-    wizards.set(id, createWizard(scene.view.root, player.robe));
+    wizards.set(id, createWizard(scene.view.root, player.robe, player.look));
+    looks.set(id, player.look);
     hud.addName(id, player.name);
   });
   callbacks.onRemove("players", (_player, id) => {
@@ -354,7 +458,11 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
   });
   arrived = true;
   callbacks.onRemove("props", (_prop, id) => scenery.remove(id));
-  callbacks.onAdd("allies", (ally, id) => { friends.set(id, createFriend(scene.view.root, ally.kind as AllyKind, ally.robe)); });
+  callbacks.onAdd("loot", (loot) => {
+    effects.burst(RARITIES[loot.rarity].color, loot.x, loot.y, 6 + loot.rarity * 5, 4, 0.16, 0.6);
+    sounds.play("bounce", { x: loot.x, z: loot.y }, { rate: 1.3, gain: 0.8 });
+  });
+  callbacks.onAdd("allies", (ally, id) => { friends.set(id, createFriend(scene.view.root, ally.kind as AllyKind, ally.robe, ally.look)); });
   callbacks.onRemove("allies", (_ally, id) => {
     const friend = friends.get(id);
     friends.delete(id);
@@ -364,7 +472,7 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
   });
   callbacks.onAdd("zones", (zone, id) => {
     effects.addZone(id, zone.kind, zone.x, zone.y, zone.r, zone.by);
-    if (zone.kind === "decoy") { decoys.set(id, createWizard(scene.view.root, zone.robe)); }
+    if (zone.kind === "decoy") { decoys.set(id, createWizard(scene.view.root, zone.robe, zone.look)); }
   });
   callbacks.onRemove("zones", (_zone, id) => {
     effects.removeZone(id);
@@ -434,13 +542,14 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
     room.send("cast", { mix, self: onSelf, x: to.x, y: to.z });
     // the server's answer takes a while, so our wizard starts right away
     const grand = onSelf ? null : grandNow(mix);
-    const { shape, size } = solve(mix);
+    const whole = carried(gear, mix);
+    const { shape } = solve(whole);
     const angle = Math.atan2(to.z - me.z, to.x - me.x);
-    effects.prepare(mix, grand ? placeGrand(grand, me.x, me.z, to.x, to.z, angle) : place(shape, onSelf, me.x, me.z, to.x, to.z, angle, size), grand);
+    effects.prepare(grand ? mix : whole, grand ? placeGrand(grand, me.x, me.z, to.x, to.z, angle) : place(shape, onSelf, me.x, me.z, to.x, to.z, angle, sizeOf(gear, whole)), grand);
     wizards.get(room.sessionId)?.squash(3);
     sounds.play("charge");
     if (self.wild === 0) { mix = ""; } // the server empties what it shows by itself
-    cooldown = self.wild > 0 ? WILD_COOLDOWN : COOLDOWN;
+    cooldown = cooldownOf(gear, self.wild > 0);
   };
 
   const addElement = (element: string) => {
@@ -484,7 +593,7 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
     };
     if (heals) {
       for (const [id, player] of state.players) {
-        if (id !== room.sessionId && player.alive && player.hp < WIZARD_HP) { consider(predict.value(player, "x"), predict.value(player, "y")); }
+        if (id !== room.sessionId && player.alive && player.hp < player.maxHp) { consider(predict.value(player, "x"), predict.value(player, "y")); }
       }
     } else {
       for (const monster of state.monsters.values()) { consider(predict.value(monster, "x"), predict.value(monster, "y")); }
@@ -503,6 +612,11 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
     }
     if (e.code === "KeyB") { hud.toggleBook(); }
   });
+  addEventListener("keydown", (e) => {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || leaving) { return; }
+    if (bagOpen && (e.code === "KeyI" || e.code === "Escape")) { closeBag(); } else if (e.code === "KeyI" && (phase === "break" || phase === "wave")) { showBag(); }
+  });
+  addEventListener("wheel", (e) => { if (e.deltaY !== 0) { scene.zoomBy(Math.sign(e.deltaY)); } });
   const canvas = scene.app.canvas;
   addEventListener("contextmenu", (e) => e.preventDefault());
   addEventListener("pointermove", (e) => {
@@ -525,9 +639,9 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
     grand: self.grand === 0,
     known: self.known,
     pouch: self.pouch,
-    me: { x: me.x, y: me.z, hp: self.hp, shield: self.shield },
+    me: { x: me.x, y: me.z, hp: Math.round((self.hp / self.maxHp) * 100), shield: self.shield },
     down: [...state.players.values()].filter((player) => !player.alive).length,
-    friends: [...state.players].filter(([id, player]) => id !== room.sessionId && player.alive).map(([, player]) => player),
+    friends: [...state.players].filter(([id, player]) => id !== room.sessionId && player.alive).map(([, { x, y, hp, maxHp, shield }]) => ({ x, y, hp: Math.round((hp / maxHp) * 100), shield })),
     monsters: [...state.monsters.values()].map(({ kind, x, y, hp, shield, slowed, frozen }) => ({ kind: kind as MonsterKind, x, y, hp, shield, slowed: slowed || frozen })),
   });
 
@@ -581,12 +695,15 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
         waiting = null;
         mix = "";
         sounds.play(phase);
-        hud.showResults(state, news, () => {
+        bagOpen = false;
+        const fresh = news;
+        results = () => hud.showResults(state, fresh, () => {
           sounds.click();
           room.send("again");
-        }, () => location.reload());
+        }, () => location.reload(), showBag);
+        results();
       } else {
-        if (before === "won" || before === "lost") { hud.hidePanel(); }
+        if (before === "won" || before === "lost") { bagOpen = false; hud.hidePanel(); }
         if (phase === "wave") {
           if (state.biome) { hud.banner(BIOMES[state.biome].name, ELEMENT_COLORS[state.biome]); } else { hud.banner(THEMES[state.theme].title, state.theme === "boss" ? 0xff6b2c : 0xffffff); }
           sounds.play("wave");
@@ -662,6 +779,12 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
         if (player.alive) { down.delete(id); } else { down.add(id); }
         if (player.alive) { sounds.play("respawn", { x: px, z: py }); } else { fell(px, py, "knocked"); }
       }
+      if (looks.get(id) !== player.look) { // they put something else on
+        looks.set(id, player.look);
+        wizards.get(id)?.destroy();
+        wizards.set(id, createWizard(scene.view.root, player.robe, player.look));
+        effects.burst(0xf4f1e8, px, py, 8, 3, 0.25);
+      }
       wizards.get(id)?.updateWizard(dt, px, py, mine ? facing : predict.value(player, "aim"), player.alive, player.frozen > 0, player.slow > 0, player.shield > 0, effects);
       const actor = wizards.get(id);
       actor?.feel(player.dizzy > 0 ? "dizzy" : cheering > 0 ? "cheer" : mood);
@@ -724,7 +847,8 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
     scene.cauldron.update(dt, effects, nearest({ x: 0, z: 0 }, monsters.values()), nearest({ x: 0, z: 0 }, up));
 
     const grand = grandNow(mix);
-    const target = grand ? placeGrand(grand, x, y, aim.x, aim.z, facing) : place(solve(mix || "f").shape, false, x, y, aim.x, aim.z, facing, solve(mix || "f").size);
+    const whole = carried(gear, mix || "f");
+    const target = grand ? placeGrand(grand, x, y, aim.x, aim.z, facing) : place(solve(whole).shape, false, x, y, aim.x, aim.z, facing, sizeOf(gear, whole));
     effects.preview(mix && canAct() ? target : null, grand);
     effects.docks(state.docks);
     effects.update(dt, (id) => {
@@ -732,6 +856,7 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
       if (!player) { return null; }
       return { x: predict.value(player, "x"), z: predict.value(player, "y"), angle: id === room.sessionId ? facing : predict.value(player, "aim") };
     }, room.sessionId);
+    soundButton.hidden = bagOpen || hud.reading();
     sounds.listen(x, y);
     sounds.update(dt);
     // look a little ahead, toward the mouse

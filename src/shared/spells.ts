@@ -123,7 +123,7 @@ export const LAVA_SECONDS = 3;
 export const fromCaster = (shape: Shape): shape is "jet" | "cone" | "scythe" => shape === "jet" || shape === "cone" || shape === "scythe";
 
 /** How much bigger the shape gets with one, two or three copies of the main element. */
-const SIZES = [1, 1.2, 1.4];
+const SIZES = [1, 1.2, 1.4, 1.55, 1.7]; // more than three only with what legendary items add
 
 export interface Spell extends Effects, Leftovers {
   shape: Shape;
@@ -153,7 +153,7 @@ export function solve(mix: string): Spell {
   }
   const has = (elements: string) => [...elements].every((element) => mix.includes(element));
   const oops = has("fwl");
-  const frozen = mix === "iii";
+  const frozen = /^i{3,}$/.test(mix);
   const leaves = (what: keyof Leftovers) => (most > 1 ? (ELEMENT_RULES[leaders[0]].leaves?.[what] ?? 0) * most : 0);
   return {
     ...sum,
@@ -180,7 +180,7 @@ export function nameOf(mix: string): string {
   const { present, most, leaders } = parts(mix);
   const main = leaders.length === 1 ? leaders[0] : null;
   const others = present.filter((element) => element !== main).map((element) => ELEMENT_RULES[element].adjective);
-  return [["Big", "Huge"][most - 2], ...others, main ? ELEMENT_RULES[main].noun : "Blast"].filter(Boolean).join(" ");
+  return [["Big", "Huge", "Silly", "Silly"][most - 2], ...others, main ? ELEMENT_RULES[main].noun : "Blast"].filter(Boolean).join(" ");
 }
 
 export function describe(mix: string): string {

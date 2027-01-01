@@ -1,14 +1,19 @@
 import { Room, Client, CloseCode, type StepContext } from "colyseus";
-import { Award, Monster, MoveInput, MyRoomState, Player, Prop, Zone } from "./schema/MyRoomState.js";
+import { Award, Loot, Monster, MoveInput, MyRoomState, Player, Prop, Zone } from "./schema/MyRoomState.js";
 import { createAllies } from "./allies.js";
 import { createCampaign, type Campaign } from "./campaign.js";
 import { createGrands } from "./grands.js";
 import { giveAwards, newStats } from "./awards.js";
 import { discordName, playerOf } from "../accounts.js";
+import { createHero, hold, letGo, saveRoster, type Roster } from "../heroes.js";
 import { loadPlayer, savePlayer } from "../storage.js";
+import {
+  CHOICES, ITEM_KINDS, LOOK_PARTS, MAX_LEVEL, MODS, NAMES, carried, changeGear, cooldownOf, grandCooldownOf, healthOf, learn, lookOf, makeItem, rollRarity, sizeOf, speedOf, stash, totalsOf, xpFor,
+  type Deed, type Hero, type Item, type ItemKind, type Look, type Moment, type Totals,
+} from "../shared/items.js";
 import { moveBody, onLand, shove, stepWizard, type Body } from "../shared/movement.js";
 import {
-  COOLDOWN, ICE_RADIUS, ICE_SECONDS, OOPS_DISTANCE, SHIELD_SECONDS, SELF_RADIUS, RADIUS, STEAM_RADIUS, STEAM_SECONDS, WILD_COOLDOWN, ZAP_DAMAGE, ZAP_JUMP, biteOf, canMix, fromCaster, isMix, place, solve, spend, touches, unlocked,
+  ICE_RADIUS, ICE_SECONDS, OOPS_DISTANCE, SHIELD_SECONDS, SELF_RADIUS, RADIUS, STEAM_RADIUS, STEAM_SECONDS, ZAP_DAMAGE, ZAP_JUMP, biteOf, canMix, fromCaster, isMix, place, solve, spend, touches, unlocked,
   type Placed,
 } from "../shared/spells.js";
 import {
@@ -16,12 +21,13 @@ import {
   LEAP_EVERY, LEAP_SECONDS, MONSTERS, RESPAWN, SLAM_RADIUS, STAR_RADIUS, STAR_SECONDS, TICK_RATE, TICKING, WAVES, WILD_SECONDS, WIZARD_HP, WIZARD_R,
   type BurstKind, type MonsterKind,
 } from "../shared/constants.js";
-import { GRANDS, GRAND_COOLDOWN, grandOf, placeGrand } from "../shared/grands.js";
+import { GRANDS, grandOf, placeGrand } from "../shared/grands.js";
 import { BOULDER_SECONDS, FALL_SECONDS, MAX_BOULDERS, PROPS, SCENERY, type PropKind, type Solid } from "../shared/scenery.js";
 import { PACK_GAP, THEMES, VARIETY, helpers, packsOf, type Pack, type ThemeName } from "../shared/waves.js";
 
-/** What a spell did to one body: `[id, change in health, meters pushed, damage its shield took]`. */
-export type Hit = [id: string, health: number, push: number, soaked: number];
+/** What a spell did to one body: `[id, change in health, meters pushed, damage its shield took, whether it was critical]`. */
+export type Hit = [id: string, health: number, push: number, soaked: number, crit?: boolean];
+/** `mix` is everything that's in the spell, with what items added to it. */
 export interface CastEvent extends Placed { by: string; mix: string; hits: Hit[]; }
 /** Something other than a spell hit whoever is in a circle, or things bumped into each other. */
 export interface BoomEvent { kind: BurstKind | "bonk" | "bounce"; x: number; y: number; r: number; hits: Hit[]; }
@@ -30,6 +36,8 @@ export interface ThreatEvent { kind: "goo" | "leap" | "meteor" | "lava" | "circl
 export interface ShotEvent { by: string; mix: string; id: number; x: number; y: number; tx: number; ty: number; }
 /** Scenery broke. `angle` is where what hit it was going. */
 export interface BreakEvent { id: string; kind: PropKind; x: number; y: number; turn: number; angle: number; }
+/** Something for one player: an item they got, or levels. */
+export interface GotEvent { item?: Item; level?: number; }
 export interface StrikeEvent { by: string; target: string; damage: number; soaked: number; }
 
 /** Meters per second of the ball. */
@@ -37,15 +45,39 @@ const SHOT_SPEED = 20;
 const FAR = 1e9;
 /** Seconds before a pack lands that its docks turn red. */
 const WARNING = 3;
+/** Seconds until an echo of a spell. */
+const ECHO = 0.28;
 /** Seconds from one link of a chain reaction to the next, so it can be seen. */
 const CHAIN = 0.18;
+
+/** The mods that wait for each moment. */
+const MOMENTS = Object.fromEntries(("kill crit hurt dash cast grand".split(" ") as Moment[]).map((when) => [when, Object.keys(MODS).filter((id) => MODS[id].when === when)])) as Record<Moment, string[]>;
 
 /** What lasts from one visit to the next. */
 export interface Saved {
   waves?: number;
   /** The elements whose wizard they have beaten in the campaign. */
   mastered?: string;
+  /** Their wizards, which src/heroes.ts looks after. */
+  heroes?: Hero[];
+  playing?: number;
 }
+
+/** Seconds an item lies around, and how close is close enough. */
+const LOOT_SECONDS = 60;
+const LOOT_RADIUS = 1.3;
+/** How often a monster leaves an item, and the experience it's worth. */
+const DROPS: Record<MonsterKind, number> = { bogling: 0.07, popper: 0.07, spitter: 0.1, shellback: 0.14, boss: 1, archmage: 1 };
+const XP: Record<MonsterKind, number> = { bogling: 4, popper: 4, spitter: 6, shellback: 9, boss: 100, archmage: 60 };
+/** Experience for surviving a wave, times its number. */
+const WAVE_XP = 12;
+/** Monsters get tougher by this share of their health for every level their wizards have on average. */
+const TOUGHER = 0.06;
+const GRUDGE_SECONDS = 3;
+/** What element a burst counts as, for those who are good with it. */
+const BURST_ELEMENTS: Partial<Record<BurstKind, string>> = {
+  flames: "f", meteor: "f", egg: "f", shards: "i", frostbite: "i", deepfreeze: "i", snowball: "i", souls: "d", gnaw: "d", crush: "d", thunder: "t", whirl: "w", bang: "v", trick: "v", drop: "v", stomp: "e",
+};
 
 /** What the room knows about a wizard and the players don't need to. */
 interface Wizard {
@@ -58,6 +90,18 @@ interface Wizard {
   shieldEnds: number; wildEnds: number; grandReady: number;
   /** The zone that's their illusion. A new one replaces it. */
   decoy: string | null;
+  roster: Roster;
+  hero: Hero;
+  /** For when they change clothes somewhere else. */
+  redress: () => void;
+  /** What they wear adds up to this. */
+  gear: Totals;
+  /** Part of a point of health they're getting back. */
+  mending: number;
+  /** Room times: until when they bear a grudge, and when getting hurt can set something off again. */
+  grudgeEnds: number; nextHurt: number;
+  /** There's experience that isn't saved yet. */
+  stale: boolean;
 }
 export interface Beast {
   id: string; state: Monster; kind: MonsterKind; body: Body;
@@ -77,8 +121,9 @@ export interface Beast {
   angry: boolean;
   stunned: number;
 }
-interface Blast { kind: BurstKind; x: number; y: number; by: string | null; at: number; }
-interface Shot { id: number; by: string; mix: string; x: number; y: number; angle: number; left: number; }
+/** `kind` ones, which items set off, leave wizards alone. */
+interface Blast { kind: BurstKind; x: number; y: number; by: string | null; at: number; gentle?: boolean; }
+interface Shot { id: number; by: string; mix: string; size: number; x: number; y: number; angle: number; left: number; }
 
 export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   maxClients = 4;
@@ -96,6 +141,10 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   beasts = new Map<string, Beast>();
   private shots: Shot[] = [];
   private zoneInfo = new Map<string, { ends: number; by: string | null; next: number }>();
+  /** Spells that are cast once more. */
+  private echoes: { id: string; mix: string; self: boolean; x: number; y: number; at: number }[] = [];
+  private lootEnds = new Map<string, number>();
+  private nextSave = 0;
   /** Bursts on their way. */
   blasts: Blast[] = [];
   private grands = createGrands(this);
@@ -129,6 +178,11 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       const { player } = this.wizards.get(client.sessionId);
       if (isMix(mix) && canMix(mix, player.known, player.pouch) && Number.isFinite(x) && Number.isFinite(y)) { this.cast(client.sessionId, mix, self === true, x, y); }
     },
+    /** Puts something on, takes it off or melts it. */
+    gear: (client: Client, action: unknown) => {
+      const wizard = this.wizards.get(client.sessionId);
+      if (changeGear(wizard.hero, action)) { this.dress(client.sessionId, wizard); }
+    },
     again: () => {
       if (this.state.phase === "won" || this.state.phase === "lost") { this.restart(); }
     },
@@ -153,12 +207,27 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       known: this.campaign ? start + mastered.replace(start, "") : all,
       name: discordName(account) ?? `Guest ${this.joinCount}`,
       robe: [0, 1, 2, 3].find((robe) => !robes.includes(robe)),
+      look: "", level: 1, xp: 0, maxHp: WIZARD_HP, speed: 1,
       mix: "", aim: Math.PI / 2, hp: WIZARD_HP, respawn: 0, alive: true, wild: 0, grand: 0,
       x: 0, y: 0, vx: 0, vy: 0, kx: 0, ky: 0, slow: 0, frozen: 0, dizzy: 0, ice: false, shield: 0,
     });
     this.putBesideCauldron(player);
-    this.wizards.set(client.sessionId, { account, mastered, smashes: 0, player, stats: newStats(), ready: 0, back: 0, lastInput: this.time, shieldEnds: 0, wildEnds: 0, grandReady: 0, decoy: null });
+    const redress = () => this.dress(client.sessionId, this.wizards.get(client.sessionId), false);
+    const roster = hold(account, redress);
+    let hero = roster.heroes.find(({ id }) => id === roster.playing) ?? roster.heroes[0];
+    if (hero) { player.name = discordName(account) ?? hero.name; } else {
+      // someone who never made one gets one, and keeps it
+      const any = (count: number) => Math.floor(Math.random() * count);
+      hero = createHero(roster, NAMES.map((list) => any(list.length)), Object.fromEntries(LOOK_PARTS.map((part) => [part, any(CHOICES[part])])) as unknown as Look);
+    }
+    const wizard: Wizard = {
+      roster, hero, redress, gear: totalsOf(hero), mending: 0, grudgeEnds: 0, nextHurt: 0, stale: false,
+      account, mastered, smashes: 0, player, stats: newStats(), ready: 0, back: 0, lastInput: this.time, shieldEnds: 0, wildEnds: 0, grandReady: 0, decoy: null,
+    };
+    this.wizards.set(client.sessionId, wizard);
     this.state.players.set(client.sessionId, player);
+    this.dress(client.sessionId, wizard, false);
+    player.hp = player.maxHp;
     // where the journey starts depends on who's there
     if (this.campaign && this.state.biome === "") { this.campaign.start(); }
   }
@@ -170,12 +239,17 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   }
 
   onLeave(client: Client, code: CloseCode) {
+    const wizard = this.wizards.get(client.sessionId);
+    if (wizard.stale) { saveRoster(wizard.account, wizard.roster); }
+    letGo(wizard.account, wizard.redress);
     this.state.players.delete(client.sessionId);
     this.wizards.delete(client.sessionId);
   }
 
   clearWorld() {
     const { state } = this;
+    this.collect();
+    this.echoes = [];
     state.monsters.clear();
     state.zones.clear();
     state.awards.clear();
@@ -227,7 +301,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
 
   revive(player: Player) {
     this.putBesideCauldron(player);
-    player.hp = WIZARD_HP;
+    player.hp = player.maxHp;
     player.respawn = 0;
     player.alive = true;
   }
@@ -237,8 +311,11 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   step(ctx: StepContext) {
     this.time += ctx.dt;
     this.stepWizards(ctx.dt);
+    this.stepSaves();
     if (this.state.phase === "won" || this.state.phase === "lost") { return; }
     this.stepShots(ctx.dt);
+    this.stepEchoes();
+    this.stepLoot();
     this.stepZones();
     this.stepProps();
     this.grands.step(ctx.dt);
@@ -268,6 +345,12 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
         wizard.smashes = this.time + 0.5;
       }
       if (this.time >= wizard.shieldEnds) { player.shield = 0; }
+      if (player.alive && wizard.gear.regen > 0) {
+        wizard.mending += wizard.gear.regen * dt;
+        const whole = Math.floor(wizard.mending);
+        wizard.mending -= whole;
+        if (player.hp < player.maxHp) { player.hp = Math.min(player.maxHp, player.hp + whole); }
+      }
       player.wild = Math.max(0, Math.ceil(wizard.wildEnds - this.time));
       player.grand = Math.max(0, Math.ceil(wizard.grandReady - this.time));
       player.ice = player.alive && this.inZone("ice", player.x, player.y);
@@ -303,11 +386,23 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     return soaked;
   }
 
-  hurtWizard(wizard: Wizard, damage: number): number {
-    const soaked = this.soak(wizard.player, damage);
-    const hp = Math.min(WIZARD_HP, Math.max(0, wizard.player.hp - damage + soaked));
-    wizard.player.hp = hp;
-    if (hp === 0) { this.knockOut(wizard); }
+  /** What's left of some damage once their clothes took their share. Healing stays as it is. */
+  dull = (wizard: Wizard, damage: number) => (damage > 0 ? Math.round(damage * (1 - wizard.gear.armor / 100)) : damage);
+
+  /** `dulled` is for damage that went through `dull()` before. Returns what their shield took. */
+  hurtWizard(wizard: Wizard, damage: number, dulled = false): number {
+    const { player, gear } = wizard;
+    if (!dulled) { damage = this.dull(wizard, damage); }
+    const soaked = this.soak(player, damage);
+    const hp = Math.min(player.maxHp, Math.max(0, player.hp - damage + soaked));
+    player.hp = hp;
+    if (hp === 0) { this.knockOut(wizard); } else if (damage > 0) {
+      if (gear.grudge > 0) { wizard.grudgeEnds = this.time + GRUDGE_SECONDS; }
+      if (this.time >= wizard.nextHurt) {
+        wizard.nextHurt = this.time + 1;
+        this.trigger("hurt", wizard, player.x, player.y);
+      }
+    }
     return soaked;
   }
 
@@ -319,22 +414,42 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     // a little early is fine: messages don't arrive evenly
     if (!player.alive || player.frozen > 0 || this.time < wizard.ready - 0.1) { return; }
     if (this.state.phase === "won" || this.state.phase === "lost") { return; }
-    wizard.ready = Math.max(this.time, wizard.ready) + (player.wild > 0 ? WILD_COOLDOWN : COOLDOWN);
+    const { gear } = wizard;
+    wizard.ready = Math.max(this.time, wizard.ready) + cooldownOf(gear, player.wild > 0);
     wizard.stats.casts++;
+    if (gear.toll > 0) { player.hp = Math.max(1, player.hp - gear.toll); }
     if (this.campaign) { player.pouch = spend(mix, player.known, player.pouch) ?? player.pouch; }
     if (player.wild === 0 || !canMix(player.mix, player.known, player.pouch)) { player.mix = ""; }
     const grand = self || this.time < wizard.grandReady ? null : grandOf(mix);
     if (grand) {
-      wizard.grandReady = this.time + GRAND_COOLDOWN;
+      wizard.grandReady = this.time + grandCooldownOf(gear);
       wizard.stats.grands++;
       this.grands.cast(grand, id, placeGrand(grand, player.x, player.y, aimX, aimY, player.aim));
+      this.trigger("grand", wizard, player.x, player.y);
       return;
     }
+    this.release(id, mix, self, aimX, aimY);
+    if (Math.random() * 100 < gear.echo) { this.echoes.push({ id, mix, self, x: aimX, y: aimY, at: this.time + ECHO }); }
+  }
+
+  private stepEchoes() {
+    for (const echo of this.echoes.filter(({ at }) => this.time >= at)) {
+      this.echoes.splice(this.echoes.indexOf(echo), 1);
+      if (this.wizards.get(echo.id)?.player.alive) { this.release(echo.id, echo.mix, echo.self, echo.x, echo.y); }
+    }
+  }
+
+  /** An ordinary spell leaves the staff, with what items add to it. */
+  private release(id: string, queued: string, self: boolean, aimX: number, aimY: number) {
+    const wizard = this.wizards.get(id);
+    const { player, gear } = wizard;
+    const mix = carried(gear, queued);
+    const size = sizeOf(gear, mix);
     const spell = solve(mix);
     if (spell.oops) { wizard.stats.oops++; }
-    const placed = place(spell.shape, self, player.x, player.y, aimX, aimY, player.aim, spell.size);
+    const placed = place(spell.shape, self, player.x, player.y, aimX, aimY, player.aim, size);
     if (spell.shape === "ball" && !self) {
-      const shot = { id: ++this.ids, by: id, mix, x: player.x, y: player.y, angle: placed.angle, left: Math.hypot(placed.cx - player.x, placed.cy - player.y) };
+      const shot = { id: ++this.ids, by: id, mix, size, x: player.x, y: player.y, angle: placed.angle, left: Math.hypot(placed.cx - player.x, placed.cy - player.y) };
       this.shots.push(shot);
       this.broadcast("shot", { by: id, mix, id: shot.id, x: shot.x, y: shot.y, tx: placed.cx, ty: placed.cy } satisfies ShotEvent);
       return;
@@ -353,7 +468,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
         || [...this.wizards].some(([id, { player }]) => id !== shot.by && player.alive && Math.hypot(player.x - shot.x, player.y - shot.y) < WIZARD_R + 0.3);
       if (shot.left > 1e-6 && !blocked) { return true; }
       this.broadcast("burst", shot.id);
-      this.apply(shot.by, shot.mix, { shape: "ball", size: solve(shot.mix).size, self: false, x: shot.x, y: shot.y, angle: shot.angle, cx: shot.x, cy: shot.y });
+      this.apply(shot.by, shot.mix, { shape: "ball", size: shot.size, self: false, x: shot.x, y: shot.y, angle: shot.angle, cx: shot.x, cy: shot.y });
       return false;
     });
   }
@@ -362,6 +477,8 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   apply(by: string, mix: string, placed: Placed) {
     const spell = solve(mix);
     const caster = this.wizards.get(by); // may have left while the ball was flying, or it's the wizard of a land
+    const gear = caster?.gear;
+    const force = caster ? this.forceOf(caster, mix) : 1;
     const hits: Hit[] = [];
 
     const push = (id: string, body: Body, share: number) => {
@@ -394,22 +511,25 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     /** Comes after the damage, so a spell doesn't block itself. */
     const guard = (owner: Wizard | Beast, state: Player | Monster) => {
       if (spell.shield === 0) { return; }
-      state.shield = Math.max(state.shield, spell.shield);
+      state.shield = Math.max(state.shield, Math.round(spell.shield * (1 + (gear?.ward ?? 0) / 100)));
       owner.shieldEnds = this.time + SHIELD_SECONDS;
     };
     let stolen = 0;
-    const change = (body: Body) => spell.heal - spell.damage * (spell.shatter && (body.slow > 0 || body.frozen > 0) ? 2 : 1);
+    let dealt = 0;
+    const damageTo = (body: Body) => spell.damage * (spell.shatter && (body.slow > 0 || body.frozen > 0) ? 2 : 1);
+    /** Items make it heal more. They never make it hurt friends more, only less. */
+    const healing = Math.round(spell.heal * (1 + (gear?.heal ?? 0) / 100));
     const steal = (lost: number) => { stolen += Math.max(0, Math.min(spell.drain, lost)); };
 
     for (const [id, wizard] of this.wizards) {
       const { player } = wizard;
       if (!player.alive || !touches(placed, player.x, player.y, WIZARD_R)) { continue; }
       if (id === by && !placed.self && fromCaster(placed.shape)) { continue; }
-      const health = change(player);
+      const health = healing - this.dull(wizard, Math.round(damageTo(player) * (1 - (gear?.soft ?? 0) / 100)));
       const before = player.hp;
       chill(player);
       const pushed = push(id, player, 1);
-      const soaked = this.hurtWizard(wizard, -health);
+      const soaked = this.hurtWizard(wizard, -health, true);
       hits.push([id, health + soaked, pushed, soaked]);
       if (id !== by) { steal(before - player.hp); }
       if (player.alive) { guard(wizard, player); }
@@ -434,22 +554,30 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       if (beast.id === by && !placed.self && fromCaster(placed.shape)) { continue; }
       // what someone started the campaign with is on their side: it bites monsters, and never helps them
       const start = caster?.player.start ?? "";
-      const health = change(body) - biteOf(mix, start) - (start === "l" ? spell.heal : 0);
+      const raw = damageTo(body) + biteOf(mix, start) + (gear?.turncoat ? healing : 0);
+      const crit = raw > 0 && !!gear && Math.random() * 100 < gear.crit;
+      const health = (start === "l" || gear?.turncoat ? 0 : healing) - Math.round(raw * force * (crit ? 2 + gear.critPower / 100 : 1));
       const before = state.hp;
       beast.by = by;
       chill(body);
       const pushed = push(beast.id, body, MONSTERS[kind].push);
       const soaked = this.soak(state, -health);
-      hits.push([beast.id, health + soaked, pushed, soaked]);
+      hits.push([beast.id, health + soaked, pushed, soaked, crit]);
+      if (crit) {
+        if (gear.shiver > 0) { body.frozen = Math.max(body.frozen, gear.shiver); }
+        this.trigger("crit", caster, body.x, body.y);
+      }
       state.hp = Math.min(state.full, Math.max(0, before + health + soaked));
       steal(before - state.hp);
+      dealt += Math.max(0, before - state.hp);
       if (start !== "s") { guard(beast, state); }
       if (caster) { caster.stats.monstersHealed += Math.max(0, state.hp - before); }
       if (state.hp <= 0) { this.removeBeast(beast, spell.drain > 0); }
     }
 
+    if (gear) { stolen += Math.round((dealt * gear.leech) / 100); }
     if (caster?.player.alive && stolen > 0) {
-      const gained = Math.min(stolen, WIZARD_HP - caster.player.hp);
+      const gained = Math.min(stolen, caster.player.maxHp - caster.player.hp);
       caster.player.hp += gained;
       caster.stats.stolen += gained;
       if (gained > 0) { hits.push([by, gained, 0, 0]); }
@@ -458,13 +586,13 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     if (thief) { thief.state.hp = Math.min(thief.state.full, thief.state.hp + stolen); }
     if (caster && spell.decoy) {
       this.removeZone(caster.decoy);
-      caster.decoy = this.addZone("decoy", placed.cx, placed.cy, spell.decoy, WIZARD_R, by, caster.player.robe);
+      caster.decoy = this.addZone("decoy", placed.cx, placed.cy, spell.decoy, WIZARD_R, by, caster.player);
     }
     // the scenery, before this spell raises more of it
-    const force = spell.damage + spell.push * 2 + spell.pull * 2;
-    if (force > 0) {
+    const blow = spell.damage + spell.push * 2 + spell.pull * 2;
+    if (blow > 0) {
       for (const { id, x, y, r, hole } of [...this.solids]) {
-        if (!hole && touches(placed, x, y, r)) { this.hurtProp(id, force, !placed.self && fromCaster(placed.shape) ? placed.angle : Math.atan2(y - placed.cy, x - placed.cx), by); }
+        if (!hole && touches(placed, x, y, r)) { this.hurtProp(id, blow, !placed.self && fromCaster(placed.shape) ? placed.angle : Math.atan2(y - placed.cy, x - placed.cx), by); }
       }
     }
     if (caster?.player.alive && placed.self && spell.pull) { this.blink(caster.player, placed.angle, spell.pull); }
@@ -474,8 +602,12 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     if (spell.ice) { this.addZone("ice", placed.cx, placed.cy, ICE_SECONDS, ICE_RADIUS); }
     for (const kind of ["flames", "garden"] as const) {
       if (!spell[kind]) { continue; }
-      const radius = placed.self ? SELF_RADIUS : RADIUS[kind === "flames" ? "ball" : "ring"] * spell.size;
+      const radius = placed.self ? SELF_RADIUS : RADIUS[kind === "flames" ? "ball" : "ring"] * placed.size;
       this.addZone(kind, placed.cx, placed.cy, spell[kind], radius, by);
+    }
+    if (caster?.player.alive) {
+      if (placed.self) { this.trigger("dash", caster, caster.player.x, caster.player.y); }
+      this.trigger("cast", caster, placed.cx, placed.cy);
     }
     this.broadcast("cast", { ...placed, by, mix, hits } satisfies CastEvent);
     if (spell.zaps) {
@@ -590,9 +722,9 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     return [x / length, y / length];
   }
 
-  addZone(kind: Zone["kind"], x: number, y: number, seconds: number, r: number, by: string | null = null, robe = 0): string {
+  addZone(kind: Zone["kind"], x: number, y: number, seconds: number, r: number, by: string | null = null, of?: Player): string {
     const id = `z${++this.ids}`;
-    this.state.zones.set(id, new Zone({ kind, x, y, r, robe, by: kind in GRANDS ? by : "" }));
+    this.state.zones.set(id, new Zone({ kind, x, y, r, robe: of?.robe ?? 0, look: of?.look ?? "", by: kind in GRANDS ? by : "" }));
     this.zoneInfo.set(id, { ends: this.time + seconds, by, next: this.time + 0.5 });
     return id;
   }
@@ -625,18 +757,120 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     }
   }
 
+  // ---- experience and items
+
+  /** Everything about a wizard that follows from what they wear. Tells the player, and saves it. */
+  private dress(id: string, wizard: Wizard, save = true) {
+    const { hero, player } = wizard;
+    wizard.gear = totalsOf(hero);
+    player.look = lookOf(hero);
+    player.maxHp = healthOf(wizard.gear);
+    player.hp = Math.min(player.hp, player.maxHp);
+    player.speed = speedOf(wizard.gear);
+    this.showLevel(wizard);
+    this.clients.getById(id)?.send("hero", hero);
+    if (save) { this.save(wizard); }
+  }
+  private showLevel({ hero, player }: Wizard) {
+    player.level = hero.level;
+    player.xp = hero.level === MAX_LEVEL ? 100 : Math.floor((hero.xp / xpFor(hero.level)) * 100);
+  }
+  private save(wizard: Wizard) {
+    wizard.stale = false;
+    saveRoster(wizard.account, wizard.roster);
+  }
+  /** Experience comes all the time, so it's saved every few seconds. Everything else is saved right away. */
+  private stepSaves() {
+    if (this.time < this.nextSave) { return; }
+    this.nextSave = this.time + 3;
+    for (const wizard of this.wizards.values()) { if (wizard.stale) { this.save(wizard); } }
+  }
+
+  /** Experience for everyone. */
+  reward(xp: number) {
+    for (const [id, wizard] of this.wizards) {
+      wizard.stale = true;
+      if (learn(wizard.hero, xp * (1 + wizard.gear.learn / 100)) === 0) { this.showLevel(wizard); continue; }
+      this.dress(id, wizard);
+      if (wizard.player.alive) { wizard.player.hp = wizard.player.maxHp; }
+      this.clients.getById(id)?.send("got", { level: wizard.hero.level } satisfies GotEvent);
+    }
+  }
+
+  /** How much more than an ordinary wizard they hurt monsters, with the elements that are in it. */
+  private forceOf({ gear, player, grudgeEnds }: Wizard, mix: string): number {
+    let more = gear.power + (gear.bulk * player.maxHp) / 10;
+    for (const element of new Set(mix)) { more += gear[`p_${element}`]; }
+    if (player.hp < player.maxHp * 0.4) { more += gear.candle; }
+    if (player.shield > 0) { more += gear.umbrella; }
+    if (this.time < grudgeEnds) { more += gear.grudge; }
+    return 1 + more / 100;
+  }
+
+  /** What items do by themselves. They never hurt wizards. */
+  private trigger(when: Moment, wizard: Wizard, x: number, y: number) {
+    const by = [...this.wizards].find(([, each]) => each === wizard)?.[0] ?? null;
+    const does: Record<Deed, () => void> = {
+      bang: () => burst("bang"), shards: () => burst("shards"), souls: () => burst("souls"), thunder: () => burst("thunder"),
+      heal: () => { if (wizard.player.alive) { wizard.player.hp = Math.min(wizard.player.maxHp, wizard.player.hp + 10); } },
+      shield: () => {
+        wizard.player.shield = Math.max(wizard.player.shield, Math.round(20 * (1 + wizard.gear.ward / 100)));
+        wizard.shieldEnds = this.time + SHIELD_SECONDS;
+      },
+      star: () => { wizard.grandReady -= 2; },
+      wild: () => { wizard.wildEnds = Math.max(wizard.wildEnds, this.time + 3); },
+      bones: () => this.allies.summon("bones", by, x, y),
+      decoy: () => {
+        this.removeZone(wizard.decoy);
+        wizard.decoy = this.addZone("decoy", x, y, 3, WIZARD_R, by, wizard.player);
+      },
+    };
+    const burst = (kind: BurstKind) => this.blasts.push({ kind, x, y, by, at: this.time + CHAIN, gentle: true });
+    for (const id of MOMENTS[when]) { if (Math.random() * 100 < wizard.gear[id]) { does[MODS[id].does](); } }
+  }
+
+  dropLoot(x: number, y: number, luck = 0, least = 0) {
+    const inland = Math.min(1, (ISLAND_R - 2) / Math.max(1, Math.hypot(x, y)));
+    const id = `l${++this.ids}`;
+    this.state.loot.set(id, new Loot({ kind: ITEM_KINDS[Math.floor(Math.random() * ITEM_KINDS.length)], rarity: rollRarity(Math.random, luck, least), x: x * inland, y: y * inland }));
+    this.lootEnds.set(id, this.time + LOOT_SECONDS);
+  }
+  private stepLoot() {
+    for (const [id, loot] of [...this.state.loot]) {
+      if ([...this.wizards.values()].some(({ player }) => player.alive && Math.hypot(player.x - loot.x, player.y - loot.y) < LOOT_RADIUS)) { this.take(loot); } else if (this.time < this.lootEnds.get(id)) { continue; }
+      this.state.loot.delete(id);
+      this.lootEnds.delete(id);
+    }
+  }
+  /** Everyone gets one of that kind, rolled for them: there's nothing to fight over. */
+  private take({ kind, rarity }: Loot) {
+    for (const [id, wizard] of this.wizards) {
+      const item = stash(wizard.hero, makeItem(Math.random, kind as ItemKind, rarity, wizard.hero.level));
+      this.dress(id, wizard);
+      this.clients.getById(id)?.send("got", { item } satisfies GotEvent);
+    }
+  }
+  private collect() {
+    for (const loot of this.state.loot.values()) { this.take(loot); }
+    this.clearLoot();
+  }
+  private clearLoot() {
+    this.state.loot.clear();
+    this.lootEnds.clear();
+  }
+
   // ---- everything else that hurts
 
   private stepBlasts() {
     for (const blast of this.blasts.filter(({ at }) => this.time >= at)) {
       this.blasts.splice(this.blasts.indexOf(blast), 1);
-      this.burst(blast.kind, blast.x, blast.y, blast.by);
+      this.burst(blast.kind, blast.x, blast.y, blast.by, undefined, blast.gentle);
       if (this.state.phase === "lost") { return; }
     }
   }
 
   /** Hits everyone in a circle, like spells do. `by` is the wizard who started it, if anyone did. */
-  burst(kind: BurstKind, x: number, y: number, by: string | null, r = BURSTS[kind].radius) {
+  burst(kind: BurstKind, x: number, y: number, by: string | null, r = BURSTS[kind].radius, gentle = false) {
     const rule = BURSTS[kind];
     const hits: Hit[] = [];
     const fling = (body: Body, distance: number) => {
@@ -648,12 +882,13 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     const stats = starter?.stats;
     for (const [id, wizard] of this.wizards) {
       const { player } = wizard;
-      if (!player.alive || Math.hypot(player.x - x, player.y - y) > r + WIZARD_R) { continue; }
+      if (gentle || !player.alive || Math.hypot(player.x - x, player.y - y) > r + WIZARD_R) { continue; }
       const before = player.hp;
-      const soaked = this.hurtWizard(wizard, rule.wizard);
+      const damage = this.dull(wizard, rule.wizard);
+      const soaked = this.hurtWizard(wizard, damage, true);
       if (rule.slow) { player.slow = Math.max(player.slow, rule.slow); }
       const push = fling(player, rule.push);
-      hits.push([id, rule.wizard < 0 ? player.hp - before : soaked - rule.wizard, push, soaked]);
+      hits.push([id, rule.wizard < 0 ? player.hp - before : soaked - damage, push, soaked]);
       if (stats && id !== by) {
         stats.burned += Math.max(0, before - player.hp);
         stats.healed += Math.max(0, player.hp - before);
@@ -665,7 +900,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       if ((rule.monster === 0 && rule.push === 0) || (kind === "garden" && starter?.player.start === "l")) { continue; }
       if (rule.slow) { body.slow = Math.max(body.slow, rule.slow); }
       const push = fling(body, rule.push * MONSTERS[beast.kind].push);
-      const [health, soaked] = this.hurtBeast(beast, rule.monster, by, kind === "souls" || kind === "crush");
+      const [health, soaked] = this.hurtBeast(beast, rule.monster, by, kind === "souls" || kind === "crush", BURST_ELEMENTS[kind]);
       hits.push([beast.id, health, push, soaked]);
     }
     if (rule.monster > 0) {
@@ -686,8 +921,10 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
   }
 
   /** Returns the change in health, and what its shield took. */
-  hurtBeast(beast: Beast, damage: number, by: string | null, souls = false): [number, number] {
+  hurtBeast(beast: Beast, damage: number, by: string | null, souls = false, element = ""): [number, number] {
     const { state } = beast;
+    const wizard = this.wizards.get(by);
+    if (wizard && damage > 0) { damage = Math.round(damage * this.forceOf(wizard, element)); }
     const before = state.hp;
     const soaked = this.soak(state, damage);
     state.hp = Math.min(state.full, Math.max(0, before - damage + soaked));
@@ -745,7 +982,8 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
 
   addBeast(kind: MonsterKind, x: number, y: number): Beast {
     const id = `m${++this.ids}`;
-    const full = MONSTERS[kind].hp + (kind === "boss" ? BOSS_HP_EACH * Math.max(0, this.wizards.size - 1) : 0);
+    const levels = [...this.wizards.values()].reduce((sum, { hero }) => sum + hero.level, 0) / Math.max(1, this.wizards.size);
+    const full = Math.round((MONSTERS[kind].hp + (kind === "boss" ? BOSS_HP_EACH * Math.max(0, this.wizards.size - 1) : 0)) * (1 + TOUGHER * Math.max(0, levels - 1)));
     const state = new Monster({ kind, hp: full, full, shield: 0, x, y, slowed: false, frozen: false, windup: false, lost: false });
     const beast: Beast = {
       id, state, kind, body: { x, y, vx: 0, vy: 0, kx: 0, ky: 0, slow: 0, frozen: 0, dizzy: 0, ice: false },
@@ -763,9 +1001,18 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     this.state.monsters.delete(beast.id);
     this.state.left = Math.max(0, this.state.left - 1);
     const killer = this.wizards.get(beast.by);
-    if (killer) { killer.stats.kills++; }
-
     const { body, by } = beast;
+    if (killer) {
+      killer.stats.kills++;
+      this.reward(XP[beast.kind]);
+      this.trigger("kill", killer, body.x, body.y);
+      if (Math.random() < DROPS[beast.kind] * (1 + killer.gear.luck / 100)) { this.dropLoot(body.x, body.y, killer.gear.luck); }
+      if (beast.kind === "boss" || beast.kind === "archmage") {
+        this.dropLoot(body.x + 1, body.y, killer.gear.luck, 2);
+        this.dropLoot(body.x - 1, body.y, killer.gear.luck, 1);
+      }
+    }
+
     if (onLand(body.x, body.y, this.solids)) { // whatever goes over the edge fizzles out
       const chain = (kind: BurstKind) => this.blasts.push({ kind, x: body.x, y: body.y, by, at: this.time + CHAIN });
       if (beast.kind === "popper") { chain("popper"); }
@@ -956,7 +1203,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       for (const [id, wizard] of this.wizards) {
         if (!wizard.player.alive || Math.hypot(wizard.player.x - x, wizard.player.y - y) > SLAM_RADIUS + WIZARD_R) { continue; }
         const soaked = this.hurtWizard(wizard, damage);
-        this.broadcast("strike", { by: beast.id, target: id, damage: damage - soaked, soaked } satisfies StrikeEvent);
+        this.broadcast("strike", { by: beast.id, target: id, damage: this.dull(wizard, damage) - soaked, soaked } satisfies StrikeEvent);
       }
       for (const [id, zone] of [...this.state.zones]) {
         if (zone.kind === "decoy" && Math.hypot(zone.x - x, zone.y - y) <= SLAM_RADIUS + WIZARD_R) { this.popDecoy(id); }
@@ -975,7 +1222,7 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       }
       const wizard = this.wizards.get(target);
       const soaked = wizard ? this.hurtWizard(wizard, damage) : 0;
-      this.broadcast("strike", { by: beast.id, target, damage: wizard ? damage - soaked : 0, soaked } satisfies StrikeEvent);
+      this.broadcast("strike", { by: beast.id, target, damage: wizard ? this.dull(wizard, damage) - soaked : 0, soaked } satisfies StrikeEvent);
       if (!wizard) { this.popDecoy(target); }
       if (soaked > 0) {
         const push = BOUNCE * MONSTERS[beast.kind].push;
@@ -1017,6 +1264,8 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       if (this.time >= this.nextPack) { this.land(this.packs.shift()); }
     } else if (this.beasts.size === 0) {
       this.remember();
+      this.reward(WAVE_XP * state.wave);
+      this.dropLoot(0, 3);
       if (state.wave === WAVES) { this.finish("won"); } else {
         state.cauldron = Math.min(CAULDRON_HP, state.cauldron + CAULDRON_MEND);
         this.rest(state.wave + 1);
@@ -1067,10 +1316,14 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
 
   finish(phase: "won" | "lost") {
     this.state.phase = phase;
+    // the winners take everything that's lying around
+    if (phase === "won") { this.collect(); } else { this.clearLoot(); }
+    for (const wizard of this.wizards.values()) { if (wizard.stale) { this.save(wizard); } }
     this.shots = [];
+    this.echoes = [];
     this.blasts = [];
     for (const { title, detail, wizard } of giveAwards([...this.wizards.values()])) {
-      this.state.awards.push(new Award({ title, detail, name: wizard.player.name, robe: wizard.player.robe }));
+      this.state.awards.push(new Award({ title, detail, name: wizard.player.name, look: wizard.player.look }));
     }
   }
 }

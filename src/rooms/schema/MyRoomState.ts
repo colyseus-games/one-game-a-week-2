@@ -2,6 +2,7 @@ import { schema, t, type SchemaType } from "@colyseus/schema";
 import type { AllyKind } from "../../shared/allies.js";
 import type { MonsterKind } from "../../shared/constants.js";
 import type { GrandKind } from "../../shared/grands.js";
+import type { ItemKind } from "../../shared/items.js";
 import type { PropKind } from "../../shared/scenery.js";
 import type { Element } from "../../shared/spells.js";
 import type { ThemeName } from "../../shared/waves.js";
@@ -22,9 +23,15 @@ export const Player = schema({
   name: t.string(),
   /** 0 to 3: the color of the robe. */
   robe: t.uint8(),
-  hp: t.uint8(),
+  /** What they wear, for everyone to see: `readLook()` in src/shared/items.ts. */
+  look: t.string(),
+  level: t.uint8(),
+  /** Percent of the way to the next level. */
+  xp: t.uint8(),
+  hp: t.uint16(),
+  maxHp: t.uint16(),
   /** Soaks up damage until it runs out. */
-  shield: t.uint8(),
+  shield: t.uint16(),
   /** Seconds until they're back, while `alive` is false. */
   respawn: t.uint8(),
   /** Seconds of wild magic left. */
@@ -48,6 +55,7 @@ export const Player = schema({
   slow: t.number(), frozen: t.number(), dizzy: t.number(),
   ice: t.boolean(),
   alive: t.boolean(),
+  speed: t.number(),
 }, "Player");
 export type Player = SchemaType<typeof Player>;
 
@@ -75,6 +83,7 @@ export const Zone = schema({
   r: t.float32(),
   /** Whose illusion it is. */
   robe: t.uint8(),
+  look: t.string(),
   /** Session id of the caster, for grand spells. */
   by: t.string(),
 }, "Zone");
@@ -97,6 +106,7 @@ export const Ally = schema({
   hp: t.uint8(),
   /** Whose it is, for its color. */
   robe: t.uint8(),
+  look: t.string(),
 }, "Ally");
 export type Ally = SchemaType<typeof Ally>;
 
@@ -107,11 +117,19 @@ export const Orb = schema({
 }, "Orb");
 export type Orb = SchemaType<typeof Orb>;
 
+/** An item on the ground. Whoever picks it up, everyone gets one of their own like it. */
+export const Loot = schema({
+  kind: t.string<ItemKind>(),
+  rarity: t.uint8(),
+  x: t.float32(), y: t.float32(),
+}, "Loot");
+export type Loot = SchemaType<typeof Loot>;
+
 export const Award = schema({
   title: t.string(),
   detail: t.string(),
   name: t.string(),
-  robe: t.uint8(),
+  look: t.string(),
 }, "Award");
 export type Award = SchemaType<typeof Award>;
 
@@ -122,6 +140,7 @@ export const MyRoomState = schema({
   props: t.map(Prop),
   allies: t.map(Ally),
   orbs: t.map(Orb),
+  loot: t.map(Loot),
   /** Campaign only: the land they're in and the one that's next, by element. Empty in the ordinary game. */
   biome: t.string<Element | "">().default(""),
   next: t.string<Element | "">().default(""),

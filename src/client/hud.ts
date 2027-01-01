@@ -1,17 +1,19 @@
 import { Container, Graphics, Sprite, Text, Texture, type Application, type FederatedPointerEvent, type Point } from "pixi.js";
 import { ALLIES, type AllyKind } from "../shared/allies.js";
 import { BIOMES } from "../shared/biomes.js";
-import { CAULDRON_HP, DOCK_END, WAVES, WIZARD_HP, type MonsterKind } from "../shared/constants.js";
+import { CAULDRON_HP, DOCK_END, WAVES, type MonsterKind } from "../shared/constants.js";
 import { GRANDS, GRAND_COOLDOWN, GRAND_KINDS, grandOf } from "../shared/grands.js";
 import { COOLDOWN, ELEMENTS, ELEMENT_RULES, MAX_MIX, biteOf, canMix, describe, nameOf, type Element } from "../shared/spells.js";
+import { CLOTHS, RARITIES, carried, readLook, type ItemKind, type Totals } from "../shared/items.js";
 import { THEMES } from "../shared/waves.js";
 import type { MyRoomState } from "../rooms/schema/MyRoomState.js";
 import { HEIGHTS } from "./actors.js";
 import { CARDS, missing, type Cards } from "./advice.js";
 import { device } from "./device.js";
 import { edgeLayout } from "./layout.js";
-import { ELEMENT_COLORS, INK, ROBES } from "./models.js";
+import { ELEMENT_COLORS, INK } from "./models.js";
 import { safeArea } from "./safearea.js";
+import { itemIcon } from "./wizards.js";
 
 const FONT = "Lilita One";
 export const CREAM = 0xf4f1e8;
@@ -101,7 +103,7 @@ function bar(g: Graphics, x: number, y: number, w: number, h: number, share: num
   if (inner > 1) { g.roundRect(x - w / 2 + 3, y - h / 2 + 3, inner, h - 6, Math.min(inner, h - 6) / 2).fill(color); }
 }
 
-function button(text: string, color: number, onClick: () => void) {
+export function button(text: string, color: number, onClick: () => void) {
   const box = new Container();
   const words = label(30, 0xffffff, text);
   const w = words.width + 60;
@@ -115,7 +117,13 @@ function button(text: string, color: number, onClick: () => void) {
   return box;
 }
 
+export const board = (w: number, h: number) =>
+  new Graphics().roundRect(-w / 2, -h / 2, w, h, 26).fill({ color: INK, alpha: 0.94 }).stroke({ color: 0xffc933, width: 4 });
+
 interface Float { text: Text; age: number; x: number; y: number; z: number; aside: number; }
+
+/** Where our level is, in the HUD's units: a corner that's free with a mouse, held sideways and upright. */
+const bagAt = (w: number, low: boolean) => (!device.touch ? { x: 48, y: 46 } : low ? { x: 250, y: 128 } : { x: w - 42, y: 236 });
 
 export function createHud(app: Application, toScreen: (x: number, y: number, z: number) => Point | null) {
   const world = new Container();
@@ -178,6 +186,19 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   let build: (() => void) | null = null;
   let builtFor = "";
   let bookOpen = false;
+  /** A panel with buttons over a game that goes on, and when the last one closed: the click that did it isn't for the game. */
+  let overGame = false;
+  let closedAt = -1000;
+  /** What our wizard's items add to every mix. */
+  let gear: Totals | null = null;
+  let fresh = 0;
+  let onBag = () => {};
+  /** What we got lately. */
+  const toasts = Array.from({ length: 5 }, () => ({ text: label(19), age: 99 }));
+  const bagLevel = label(19);
+  const bagKey = label(13, CREAM, "I");
+  const bagNew = label(14);
+  edges.addChild(bagLevel, bagKey, bagNew, ...toasts.map(({ text }) => text));
   let page = 0;
   /** How many waves our player survived, what they can mix for good and with their pouch, and whether this is the campaign. */
   let waves = 0;
@@ -188,7 +209,8 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   const flat = () => app.screen.width > app.screen.height * 1.85 && app.screen.height < 520;
   const screenKind = () => `${upright()} ${flat()} ${device.touch}`;
   function open(how: () => void) {
-    bookOpen = false;
+    if (overGame) { closedAt = performance.now(); }
+    bookOpen = overGame = false;
     build = how;
     builtFor = screenKind();
     how();
@@ -201,8 +223,6 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
     panelH = h;
     if (content) { overlay.addChild(content); }
   }
-  const board = (w: number, h: number) =>
-    new Graphics().roundRect(-w / 2, -h / 2, w, h, 26).fill({ color: INK, alpha: 0.94 }).stroke({ color: 0xffc933, width: 4 });
 
   /** Phones show the book in parts. */
   const PAGE = 9;
@@ -262,16 +282,40 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
   return {
     toggleBook,
     /** The book covers the game, so the thumb controls step aside. */
-    reading: () => bookOpen,
+    reading: () => bookOpen || overGame,
+    /** Something from another file. It's built again when the screen turns. `game`: the game goes on behind it. */
+    panel(make: (screen: { tall: boolean }) => { box: Container; w: number; h: number }, game = false) {
+      open(() => {
+        const { box, w, h } = make({ tall: upright() });
+        show(box, w, h);
+        overGame = game;
+      });
+    },
+    /** What our wizard's items do, and what the bag on the screen is for. */
+    wear(totals: Totals) { gear = totals; },
+    onBag(how: () => void) { onBag = how; },
+    bagSeen() { fresh = 0; },
+    /** News about our wizard, at the side. `isNew` is for what's in the bag now. */
+    toast(text: string, color: number, isNew: boolean) {
+      const last = toasts.pop();
+      last.text.text = text;
+      last.text.style.fill = color;
+      last.age = 0;
+      toasts.unshift(last);
+      if (isNew) { fresh++; }
+    },
     /** Whether a tap there was for the book: on its star, or anywhere while it's open. */
     tapBook(x: number, y: number): boolean {
-      const { ui, left, top, w, mixY } = edgeLayout(app.screen.width, app.screen.height, device.touch, safeArea);
+      if (overGame || performance.now() - closedAt < 150) { return true; }
+      const { ui, left, top, w, h, mixY } = edgeLayout(app.screen.width, app.screen.height, device.touch, safeArea);
+      const bag = bagAt(w, mixY === h - 63);
+      if (!bookOpen && edges.visible && Math.hypot((x - left) / ui - bag.x, (y - top) / ui - bag.y) < 30) { onBag(); return true; }
       if (!bookOpen && Math.hypot((x - left) / ui - w / 2 - STAR_X, (y - top) / ui - mixY) > 28) { return false; }
       toggleBook();
       return true;
     },
     /** `have` are the elements this player can mix, as far as this browser knows. */
-    showMenu: (message: string, have: string, onPlay: () => void, onCampaign: () => void) => open(() => {
+    showMenu: (message: string, have: string, who: string, onPlay: () => void, onCampaign: () => void, onWizards: () => void) => open(() => {
       const tall = upright();
       const menu = new Container();
       const logoW = tall ? 420 : flat() ? 290 : 430;
@@ -280,8 +324,8 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       logo.y = (tall ? -212 : -148) - logoH / 2;
       const tagline = label(23, 0xffffff, message || `Protect the cauldron.${tall ? "\n" : " "}Try not to hit your friends. You will.`);
       tagline.y = tall ? -190 : -135;
-      const back = board(tall ? 430 : 860, tall ? 400 : 260);
-      back.y = tall ? 60 : 20;
+      const back = board(tall ? 430 : 860, tall ? 410 : 274);
+      back.y = tall ? 65 : 27;
       const rows = new Graphics();
       ELEMENTS.forEach((element, i) => {
         const perRow = tall ? 5 : ELEMENTS.length;
@@ -304,15 +348,28 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         : "Left thumb walks. Tap 1 to 3 elements to mix them,\nthen tap Cast, or drag it to aim. Spells hit everyone.\nSelf casts on yourself: water makes it a dash!")
         : tall
         ? "Mix 1 to 3 elements, then left click to cast.\nSpells hit everyone.\nRight click casts on yourself:\nwater makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix"
-        : "Mix 1 to 3 elements, then left click to cast. Spells hit everyone.\nRight click casts on yourself: water makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix\nB opens the book of grand spells");
+        : "Mix 1 to 3 elements, then left click to cast. Spells hit everyone.\nRight click casts on yourself: water makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix\nB opens the book of grand spells, I your items. The wheel zooms");
       how.y = tall ? 170 : 80;
       const play = button("Play", 0x8e44ec, onPlay);
       const journey = button("Campaign", 0xff6b2c, onCampaign);
-      play.position.set(-118, tall ? 320 : 200);
-      journey.position.set(68, tall ? 320 : 200);
+      const wizards = button("Wizards", 0x23927f, onWizards);
+      const all = [play, journey, wizards];
+      const gap = tall ? 8 : 16;
+      let x = -(all.reduce((sum, each) => sum + each.width, 0) + gap * 2) / 2;
+      for (const each of all) {
+        const wide = each.width;
+        each.x = x + wide / 2;
+        x += wide + gap;
+      }
+      const row = new Container();
+      row.addChild(...all);
+      row.position.set(flat() ? -60 : 0, tall ? 320 : 200); // sideways, the sign-in button is beside it
+      row.scale.set(tall ? Math.min(1, 440 / row.width) : 1);
+      const playing = label(18, 0xffc933, who);
+      playing.y = tall ? 250 : 144;
       menu.addChildAt(back, 0);
       menu.addChildAt(rows, 1);
-      menu.addChild(logo, tagline, how, play, journey);
+      menu.addChild(logo, tagline, how, row, playing);
       const top = logo.y - logoH / 2 - 8;
       const bottom = tall ? 362 : 240;
       menu.pivot.y = (top + bottom) / 2;
@@ -371,7 +428,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       }
       show(box, 640, 240);
     }),
-    showResults: (state: MyRoomState, news: string, onAgain: () => void, onMenu: () => void) => open(() => {
+    showResults: (state: MyRoomState, news: string, onAgain: () => void, onMenu: () => void, onItems: () => void) => open(() => {
       const won = state.phase === "won";
       const count = state.awards.length;
       const tall = upright();
@@ -391,7 +448,9 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       [...state.awards].forEach((award, i) => {
         const y = -h / 2 + (tall ? 146 : 116) + Math.floor(i / columns) * rowH;
         const left = (cell * columns) / -2 + (i % columns) * cell;
-        const hat = new Graphics().poly([-24, 14, 24, 14, 12, 8, 3, -22, -12, 8]).fill(ROBES[award.robe]).stroke({ color: INK, width: 3, join: "round" });
+        const look = readLook(award.look);
+        const hat = new Graphics();
+        itemIcon(hat, "hat", look.hat, CLOTHS[look.hatColor], 0, 0, 1.15);
         hat.position.set(left + (tall ? 40 : 50), y);
         const what = label(22, 0xffc933, award.title);
         what.anchor.set(0, 0.5);
@@ -407,14 +466,17 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         box.addChild(hat, what, detail, who);
       });
       const again = button("Again!", 0x8e44ec, onAgain);
-      again.position.set(-85, h / 2 - 8);
+      again.position.set(-145, h / 2 - 8);
+      const items = button("Items", 0xff6b2c, onItems);
+      items.position.set(8, h / 2 - 8);
       const menu = button("Menu", 0x4d6fd0, onMenu);
-      menu.position.set(85, h / 2 - 8);
-      box.addChild(again, menu);
+      menu.position.set(150, h / 2 - 8);
+      box.addChild(again, items, menu);
       show(box, cell * columns + (tall ? 20 : 40), h + 80);
     }),
     hidePanel() {
-      bookOpen = false;
+      if (overGame) { closedAt = performance.now(); }
+      bookOpen = overGame = false;
       build = null;
       show(null, 0, 0);
     },
@@ -480,7 +542,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       if (!state) { return; }
       // the results have the screen to themselves
       const playing = state.phase === "break" || state.phase === "wave";
-      edges.visible = playing;
+      edges.visible = playing && !overGame;
       for (const name of names.values()) { name.visible = false; }
       if (!playing) { return; }
 
@@ -490,6 +552,15 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         bars.circle(spot.x, spot.y, 19).fill({ color: INK, alpha: 0.8 }).stroke({ color: ELEMENT_COLORS[orb.element], width: 3 });
         sign(bars, orb.element, spot.x, spot.y, 1);
       }
+      for (const loot of state.loot.values()) {
+        const spot = toScreen(loot.x, 0.8 + Math.sin(performance.now() / 260 + loot.x) * 0.14, loot.y);
+        if (!spot) { continue; }
+        const { color } = RARITIES[loot.rarity];
+        const size = 22 + loot.rarity * 2;
+        if (loot.rarity > 1) { bars.star(spot.x, spot.y, 8, size + 11, size, performance.now() / 900).fill({ color, alpha: 0.8 }); }
+        bars.circle(spot.x, spot.y, size).fill(INK).stroke({ color, width: 3.5 });
+        itemIcon(bars, loot.kind as ItemKind, 0, color, spot.x, spot.y, 0.72);
+      }
       for (const [id, player] of state.players) {
         const at = place(id);
         const spot = at && toScreen(at.x, at.y + 2.35, at.z);
@@ -497,7 +568,9 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         name.visible = !!spot && player.alive;
         if (!name.visible) { continue; }
         name.position.set(spot.x, spot.y - 12);
-        if (id !== selfId) { bar(bars, spot.x, spot.y + 6, 54, 10, player.hp / WIZARD_HP, player.shield > 0 ? ELEMENT_COLORS.s : 0x5dff8f); }
+        const called = `Lv ${player.level}  ${player.name}`;
+        if (name.text !== called) { name.text = called; }
+        if (id !== selfId) { bar(bars, spot.x, spot.y + 6, 54, 10, player.hp / player.maxHp, player.shield > 0 ? ELEMENT_COLORS.s : 0x5dff8f); }
         const holds = id === selfId ? mix : player.mix;
         [...holds].forEach((element, i) => sign(bars, element, spot.x + (i - (holds.length - 1) / 2) * 22, spot.y - 36, 0.8));
       }
@@ -595,12 +668,35 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         const healthY = touch ? mixY + 47 : h - 26;
         health.anchor.set(touch ? 0.5 : 0, 0.5);
         health.position.set(touch ? middle : 24, touch ? healthY : h - 52);
-        health.text = me.shield === 0 ? `${me.hp} health` : touch ? `${me.hp} + ${me.shield} shield` : `${me.hp} health + ${me.shield} shield`;
+        health.text = me.shield === 0 ? `${me.hp} of ${me.maxHp} health` : touch ? `${me.hp} + ${me.shield} shield` : `${me.hp} health + ${me.shield} shield`;
         health.style.fill = me.shield > 0 ? ELEMENT_COLORS.s : 0xffffff;
-        bar(lines, middle, healthY, touch ? 170 : 220, 24, me.hp / WIZARD_HP, me.hp > 30 ? 0x5dff8f : 0xff6b2c);
+        bar(lines, middle, healthY, touch ? 170 : 220, 24, me.hp / me.maxHp, me.hp > me.maxHp * 0.3 ? 0x5dff8f : 0xff6b2c);
         respawn.position.set(w / 2, h / 2);
         respawn.text = me.alive ? "" : `Back in ${me.respawn}`;
       }
+
+      // our level, and the way to the bag
+      const bag = bagAt(w, mixY === h - 63);
+      const turn = ((me?.xp ?? 0) / 100) * Math.PI * 2;
+      lines.circle(bag.x, bag.y, 25).fill({ color: INK, alpha: 0.85 }).stroke({ color: 0x4d3d70, width: 6 });
+      if (turn > 0) { lines.moveTo(bag.x, bag.y - 25).arc(bag.x, bag.y, 25, -Math.PI / 2, -Math.PI / 2 + turn).stroke({ color: 0xffc933, width: 6 }); }
+      bagLevel.position.set(bag.x, bag.y);
+      bagLevel.text = `${me?.level ?? 1}`;
+      bagKey.visible = !touch;
+      bagKey.position.set(bag.x, bag.y + 38);
+      bagNew.visible = fresh > 0;
+      if (fresh > 0) {
+        lines.circle(bag.x + 20, bag.y - 18, 12 + Math.sin(performance.now() / 160) * 1.2).fill(0xff5fa2).stroke({ color: INK, width: 3 });
+        bagNew.position.set(bag.x + 20, bag.y - 18);
+        bagNew.text = `${fresh}`;
+      }
+      toasts.forEach((toast, i) => {
+        toast.age += dt;
+        toast.text.visible = toast.age < 5;
+        toast.text.alpha = Math.min(1, (5 - toast.age) * 2);
+        toast.text.anchor.set(touch ? 0.5 : 0, 0.5);
+        toast.text.position.set(touch ? w / 2 : bag.x + 44, (touch ? h * 0.42 : bag.y) + i * 25);
+      });
 
       wild.visible = !!me && me.wild > 0;
       if (wild.visible) {
@@ -694,12 +790,13 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       spellName.position.set(w / 2, mixY - 71);
       spellText.position.set(w / 2, mixY - 46);
       const grand = resting === 0 ? grandOf(mix) : null;
-      if (mix + grand !== shown) {
-        shown = mix + grand;
-        spellName.text = grand ? `${GRANDS[grand].name}!` : mix ? nameOf(mix) : "";
+      const whole = gear && mix ? carried(gear, mix) : mix;
+      if (whole + grand !== shown) {
+        shown = whole + grand;
+        spellName.text = grand ? `${GRANDS[grand].name}!` : mix ? nameOf(whole) : "";
         spellName.style.fill = grand ? 0xffc933 : 0xffffff;
-        const bite = biteOf(mix, me?.start ?? "");
-        spellText.text = grand ? GRANDS[grand].does : mix ? [describe(mix), bite > 0 && `${bite} more to monsters`].filter(Boolean).join(", ") : "";
+        const bite = biteOf(whole, me?.start ?? "");
+        spellText.text = grand ? GRANDS[grand].does : mix ? [describe(whole), bite > 0 && `${bite} more to monsters`].filter(Boolean).join(", ") : "";
       }
       // on a phone held sideways, between the thumb buttons
       const room = touch && mixY === h - 63 ? w - 500 : w - 24;

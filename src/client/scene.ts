@@ -12,12 +12,21 @@ export const SWAMP_Y = -2.6;
 const ACROSS = 20; // meters the camera shows
 const ACROSS_UPRIGHT = 13; // at least, on a phone held upright
 const DISTANCE = 26;
+/** With a mouse there's room to see more: how many times as far away the camera is, and how far the wheel goes. */
+const OVERVIEW = 2;
+const ZOOM = { from: 0.8, to: 2.8 };
+const ZOOM_KEY = "zoom";
+const savedZoom = () => { try { return Number(localStorage.getItem(ZOOM_KEY)) || OVERVIEW; } catch { return OVERVIEW; } };
 /** The part of the island around the camera that has shadows. */
-const SHADOWED = { x: 44, y: 12, z: 44 };
+const SHADOWED = 44;
+const shadowBox = (x: number, z: number, zoom: number) => {
+  const size = SHADOWED * Math.max(1, Math.min(1.5, zoom));
+  return Box.fromCenterSize({ x, y: 0, z }, { x: size, y: 12, z: size });
+};
 const TILT = (55 * Math.PI) / 180;
 
 /** Rings of points turned into a closed skin with shared normals, so outlines have no gaps. */
-function lathe(profile: [radius: number, y: number][], segments: number, wobble: (angle: number) => number): Geometry3D {
+export function lathe(profile: [radius: number, y: number][], segments: number, wobble: (angle: number) => number): Geometry3D {
   const positions: number[] = [];
   const normals: number[] = [];
   const indices: number[] = [];
@@ -201,7 +210,7 @@ export async function createScene() {
 export function furnish(view: View3D) {
   const sun = new DirectionalLight({
     color: 0xffe2b0, intensity: 1.25, castShadow: true, position: { x: -7, y: 10, z: 2.5 },
-    shadow: { bounds: Box.fromCenterSize({ x: 0, y: 0, z: 0 }, SHADOWED) },
+    shadow: { bounds: shadowBox(0, 0, 1) },
   });
   sun.lookAt({ x: 0, y: 0, z: 0 });
   const sky = new AmbientLight({ color: 0xb9a8ff, intensity: 0.95 });
@@ -211,11 +220,15 @@ export function furnish(view: View3D) {
 
   const { camera } = view;
   camera.near = 4;
-  camera.far = 90;
+  camera.far = 150;
   const focus = new Vector3(0, 0, 0);
   const ground = new Plane(new Vector3(0, 1, 0), 0);
   let shake = 0;
-  let shaded = { x: 0, z: 0 };
+  let shaded = { x: 0, z: 0, zoom: 1 };
+  let zoom = savedZoom();
+  /** Looking at one thing from close up, for choosing what a wizard wears. */
+  let close = false;
+  let [away, tilt] = [1, TILT];
   let time = 0;
 
   return {
@@ -232,26 +245,40 @@ export function furnish(view: View3D) {
     /** Looks at another place at once. */
     jump(x: number, z: number) { focus.set(x, 0, z); },
     shake(amount: number) { shake = Math.max(shake, amount); },
+    /** Closer or further away, by turns of the mouse's wheel. Remembered. */
+    zoomBy(turns: number) {
+      zoom = Math.max(ZOOM.from, Math.min(ZOOM.to, zoom * 1.12 ** turns));
+      try { localStorage.setItem(ZOOM_KEY, String(zoom)); } catch { /* only for this visit */ }
+    },
+    closeUp(on: boolean) { close = on; },
     /** Moves the camera toward a place on the ground. */
     update(dt: number, x: number, z: number, speed = 10) {
       time += dt;
       // in steps, or the edges of shadows crawl
       const [shadeX, shadeZ] = [Math.round(focus.x / 2) * 2, Math.round(focus.z / 2) * 2];
-      if (shadeX !== shaded.x || shadeZ !== shaded.z) {
-        shaded = { x: shadeX, z: shadeZ };
-        sun.shadow.bounds = Box.fromCenterSize({ x: shadeX, y: 0, z: shadeZ }, SHADOWED);
+      const far = close ? 0.36 : device.touch ? 1 : zoom;
+      if (shadeX !== shaded.x || shadeZ !== shaded.z || far !== shaded.zoom) {
+        shaded = { x: shadeX, z: shadeZ, zoom: far };
+        sun.shadow.bounds = shadowBox(shadeX, shadeZ, far);
       }
       const follow = 1 - Math.exp(-speed * dt);
       focus.x += (x - focus.x) * follow;
       focus.z += (z - focus.z) * follow;
+      const glide = dt === 0 ? 1 : 1 - Math.exp(-7 * dt);
+      away += (far - away) * glide;
+      tilt += ((close ? 0.3 : TILT) - tilt) * glide;
       shake = Math.max(0, shake - dt * 1.5);
       const [sx, sz] = [Math.sin(time * 71) * shake * 0.4, Math.cos(time * 83) * shake * 0.4];
       const aspect = view.width / view.height;
       camera.fov = (2 * Math.atan(Math.max(ACROSS / Math.max(1, aspect), ACROSS_UPRIGHT / aspect) / 2 / DISTANCE) * 180) / Math.PI;
       // held upright, the thumb controls cover the lower part
-      const middle = focus.z + sz + (aspect < 0.8 ? 3.5 : 0);
-      camera.position.set(focus.x + sx, Math.sin(TILT) * DISTANCE, middle + Math.cos(TILT) * DISTANCE);
-      camera.lookAt({ x: focus.x + sx, y: 0, z: middle });
+      const middle = focus.z + sz + (aspect < 0.8 && !close ? 3.5 : 0);
+      // close up, the thing stands to the left of the panel, or over it
+      const aside = close && aspect >= 0.8 ? 1.9 : 0;
+      const height = close ? (aspect < 0.8 ? -1 : 0.95) : 0;
+      const from = DISTANCE * away;
+      camera.position.set(focus.x + sx + aside, height + Math.sin(tilt) * from, middle + Math.cos(tilt) * from);
+      camera.lookAt({ x: focus.x + sx + aside, y: height, z: middle });
     },
     /** The place on the ground under a point on the screen. */
     pick(x: number, y: number): { x: number; z: number } | null {

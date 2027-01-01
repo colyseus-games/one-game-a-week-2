@@ -81,7 +81,9 @@ try {
   }
   // without a GPU a frame can take a second, and joining takes several: 15 to 50 seconds, by CPU
   for (const [i, page] of pages.entries()) {
-    await page.waitForSelector("html[data-menu=true]", { state: "attached", timeout: 120_000 }).then(() => page.keyboard.press("Enter")).catch(() => {
+    await page.waitForSelector("html[data-menu=true]", { state: "attached", timeout: 120_000 })
+      // the first time, a wizard has to be made: Enter takes the one that's there
+      .then(() => page.keyboard.press("Enter")).then(() => page.keyboard.press("Enter")).catch(() => {
       problems.push(`player ${i + 1}: never saw the menu`);
     });
     await page.waitForSelector("html[data-connected=true]", { state: "attached", timeout: 120_000 }).catch(() => {

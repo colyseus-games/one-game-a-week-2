@@ -27,7 +27,7 @@
       const g = sheet.getContext("2d");
       const effects = createEffects(view.root);
       for (const [row, [who, what = "walk", every = "0.08"]] of shots.entries()) {
-        const actor = HEIGHTS[who] ? createMonster(view.root, who) : ALLIES[who] ? createFriend(view.root, who, 0) : createWizard(view.root, 0);
+        const actor = HEIGHTS[who] ? createMonster(view.root, who) : ALLIES[who] ? createFriend(view.root, who, 0) : createWizard(view.root, 0, /^\d/.test(who) ? who.replaceAll("-", ",") : "");
         const speed = { walk: { bogling: 3.6, shellback: 1.9, popper: 3.9, spitter: 2.6, boss: 1.7 }[who] ?? 4.5, away: 4.5, side: 4.5 }[what] ?? 0;
         let [x, z, time] = what === "climb" ? [23.5, 0, 0] : [-3, 7, 0];
         const step = (dt) => {

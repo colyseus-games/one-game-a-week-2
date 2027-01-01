@@ -12,6 +12,7 @@ import {
  */
 import { MyRoom } from "./rooms/MyRoom.js";
 import { accountRoutes } from "./accounts.js";
+import { heroRoutes } from "./heroes.js";
 
 /**
  * Goes to the default WebSocket transport, which pings every 3 seconds and drops whoever misses this many in a row.
@@ -39,6 +40,7 @@ const server = defineServer({
    */
   routes: createRouter({
     ...accountRoutes,
+    ...heroRoutes,
     api_hello: createEndpoint("/api/hello", { method: "GET" }, async (ctx) => {
       return { message: "Hello World" };
     }),
