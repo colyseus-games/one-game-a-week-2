@@ -144,13 +144,14 @@ async function main() {
   /** What Enter does on the panel that's open. */
   let onEnter: (() => void) | null = null;
   addEventListener("keydown", (e) => { if (e.code === "Enter" && !e.repeat && e.target !== accountButton) { onEnter?.(); } });
-  const create = (then: () => void, back: () => void) => {
+  /** Makes a wizard, or changes `hero`. */
+  const create = (then: () => void, back: () => void, hero: Hero | null = null) => {
     accountButton.hidden = true;
     const leave = (next: () => void) => { onEnter = null; pose(null); next(); };
-    onEnter = panels.showCreator(pose, async (name, look) => {
+    onEnter = panels.showCreator(hero, pose, async (name, look) => {
       sounds.click();
       onEnter = null;
-      await ask({ create: { name, look } }).catch(console.warn);
+      await ask(hero ? { edit: { id: hero.id, name, look } } : { create: { name, look } }).catch(console.warn);
       leave(then);
     }, () => leave(back));
   };
@@ -171,7 +172,7 @@ async function main() {
       sounds.click();
       await ask({ play: id }).catch(console.warn);
       if (!started) { wizards(); }
-    }, () => create(wizards, wizards), bag, () => menu(""));
+    }, (hero) => { sounds.click(); create(wizards, wizards, hero); }, () => create(wizards, wizards), bag, () => menu(""));
   };
   const bag = () => {
     const hero = current();

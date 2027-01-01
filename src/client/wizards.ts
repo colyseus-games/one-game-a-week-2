@@ -85,7 +85,7 @@ export function createWizardPanels(hud: Hud) {
 
   return {
     /** All of a player's wizards. */
-    showHeroes(heroes: Hero[], playing: number, onPick: (id: number) => void, onNew: () => void, onBag: () => void, onBack: () => void) {
+    showHeroes(heroes: Hero[], playing: number, onPick: (id: number) => void, onEdit: (hero: Hero) => void, onNew: () => void, onBag: () => void, onBack: () => void) {
       hud.panel(({ tall }) => {
         const box = new Container();
         const columns = tall ? 1 : 2;
@@ -108,7 +108,12 @@ export function createWizardPanels(hud: Hud) {
           cell.addChild(g);
           if (hero) {
             face(g, lookOf(hero), -cellW / 2 + 52, -12, 0.85);
-            cell.addChild(left(label(25, 0xffffff, hero.name), -cellW / 2 + 98, -12, 290), left(label(16, here ? GOLD : CREAM, `Level ${hero.level}${here ? ", ready to go" : ""}`), -cellW / 2 + 98, 17, 290));
+            cell.addChild(left(label(25, 0xffffff, hero.name), -cellW / 2 + 98, -12, 205), left(label(16, here ? GOLD : CREAM, `Level ${hero.level}${here ? ", ready to go" : ""}`), -cellW / 2 + 98, 17, 205));
+            const edit = new Container();
+            edit.addChild(new Graphics().roundRect(-38, -24, 76, 48, 14).fill(0x8e44ec).stroke({ color: INK, width: 4 }), label(20, 0xffffff, "Edit"));
+            edit.position.set(cellW / 2 - 56, 0);
+            clickable(edit, () => onEdit(hero)).on("pointerdown", (e: FederatedPointerEvent) => e.stopPropagation()); // or it picks them too
+            cell.addChild(edit);
           } else { cell.addChild(label(25, 0x5dff8f, "+ New wizard")); }
           box.addChild(clickable(cell, () => (hero ? onPick(hero.id) : onNew())));
         }
@@ -121,11 +126,12 @@ export function createWizardPanels(hud: Hud) {
       });
     },
 
-    /** A new one. `onLook` hears about every change, and the button ends up in `onDone` with the two places of the name. */
-    showCreator(onLook: (look: Look) => void, onDone: (name: number[], look: Look) => void, onBack: () => void) {
+    /** A new one, or changes to `hero`. `onLook` hears about every change, and the button ends up in `onDone` with the two places of the name. */
+    showCreator(hero: Hero | null, onLook: (look: Look) => void, onDone: (name: number[], look: Look) => void, onBack: () => void) {
       const any = (count: number) => Math.floor(Math.random() * count);
-      const name = NAMES.map((list) => any(list.length));
-      const look: Look = { hat: 0, hatColor: any(CLOTHS.length), cloak: 1 + any(CHOICES.cloak - 1), cloakColor: any(CLOTHS.length), staff: any(CHOICES.staff) };
+      const names = hero?.name.split(" ");
+      const name = NAMES.map((list, i) => (names ? Math.max(0, list.indexOf(names[i])) : any(list.length)));
+      const look: Look = hero ? { ...hero.look } : { hat: 0, hatColor: any(CLOTHS.length), cloak: 1 + any(CHOICES.cloak - 1), cloakColor: any(CLOTHS.length), staff: any(CHOICES.staff) };
       onLook(look);
       const done = () => onDone(name, look);
       const draw = () => hud.panel(({ tall }) => {
@@ -136,9 +142,14 @@ export function createWizardPanels(hud: Hud) {
         inner.position.set(tall ? 0 : 255, tall ? 190 : 0);
         box.addChild(inner);
         inner.addChild(board(w, h));
-        const title = label(36, GOLD, "Who are you?");
+        const title = label(36, GOLD, hero ? "A new look" : "Who are you?");
         title.y = -h / 2 + 8;
         inner.addChild(title);
+        if (hero && (hero.worn.hat || hero.worn.cloak || hero.worn.staff)) {
+          const note = label(14, CREAM, "Hats, cloaks and staffs you wear as items cover these shapes");
+          note.y = h / 2 - 72;
+          inner.addChild(note);
+        }
         let y = -h / 2 + 70;
         const turn = (what: string, value: string, by: (step: number) => void) => {
           inner.addChild(left(label(17, DIM, what), -w / 2 + 24, y, 70));
@@ -174,7 +185,7 @@ export function createWizardPanels(hud: Hud) {
         style("Cloak", "cloak");
         colors("cloakColor");
         style("Staff", "staff");
-        const go = button("That's me!", 0xff6b2c, done);
+        const go = button(hero ? "Save" : "That's me!", 0xff6b2c, done);
         go.position.set(60, h / 2 + 6);
         const back = button("Back", 0x8e44ec, onBack);
         back.position.set(-110, h / 2 + 6);

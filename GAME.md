@@ -232,7 +232,8 @@ Numbers and tables are in `src/shared/items.ts`, saving in `src/heroes.ts`, what
 
 - **Wizards:** up to 8 for each player, saved with the account (or the guest). The first Play asks to make one: a name put together
   from two lists (so nobody reads what others typed), hat, cloak, a color for each, and staff. Each has their own level and items.
-  Unlocked elements belong to the player, so a new wizard starts over without losing them. Nothing deletes a wizard
+  Unlocked elements belong to the player, so a new wizard starts over without losing them. Nothing deletes a wizard.
+  Edit, on the Your wizards page, changes the name and look of one for free, and they keep their level and items
 - **Levels:** up to 30. Monsters, waves and lands give experience to everyone in the room. A level is 3 health and 2% damage.
   Monsters get 6% more health for every level their wizards have on average
 - **Items drop** from monsters (7 to 14%), after every wave, from chests, and three from every boss. Whoever walks over one

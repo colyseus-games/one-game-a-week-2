@@ -212,7 +212,11 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
       x: 0, y: 0, vx: 0, vy: 0, kx: 0, ky: 0, slow: 0, frozen: 0, dizzy: 0, ice: false, shield: 0,
     });
     this.putBesideCauldron(player);
-    const redress = () => this.dress(client.sessionId, this.wizards.get(client.sessionId), false);
+    const redress = () => {
+      const wizard = this.wizards.get(client.sessionId);
+      wizard.player.name = discordName(account) ?? wizard.hero.name;
+      this.dress(client.sessionId, wizard, false);
+    };
     const roster = hold(account, redress);
     let hero = roster.heroes.find(({ id }) => id === roster.playing) ?? roster.heroes[0];
     if (hero) { player.name = discordName(account) ?? hero.name; } else {

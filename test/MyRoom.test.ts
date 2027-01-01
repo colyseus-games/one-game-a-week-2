@@ -546,6 +546,23 @@ describe("testing your Colyseus app", () => {
     assert.strictEqual((await ask({})).heroes.length, 8);
   });
 
+  it("changes a wizard's name and look, and nothing else", async () => {
+    const { ask, room, join } = await adventure();
+    await ask({ create: { name: [0, 1], look: LOOK } });
+    await ask({ create: { name: [1, 1], look: LOOK } });
+    const { player } = await join();
+    room.reward(150);
+    const look = { hat: 2, hatColor: 0, cloak: 1, cloakColor: 3, staff: 0 };
+    for (const edit of [{ id: 9, name: [2, 2], look }, { id: 2, name: [2, 99], look }, { id: 2, name: [2, 2], look: { ...look, staff: -1 } }, { id: 2 }]) {
+      assert.strictEqual((await ask({ edit })).heroes[1].name, "Bramble Bogfoot");
+    }
+    await ask({ edit: { id: 1, name: [3, 3], look } });
+    const { heroes, playing } = await ask({ edit: { id: 2, name: [2, 2], look, level: 30 } });
+    assert.deepStrictEqual(heroes.map(({ name }: any) => name), ["Puddle Kettleby", "Mumble Hexley"]);
+    assert.deepStrictEqual([heroes[1].look, heroes[1].level, heroes[1].xp, playing], [look, 2, 50, 2]);
+    assert.deepStrictEqual([player.name, player.look], ["Mumble Hexley", "2,0,1,3,0"], "a room they're in shows it");
+  });
+
   it("gives everyone an item when somebody picks one up, and keeps experience and items", async () => {
     const { ask, room, join, step, key } = await adventure();
     const { client, player, wizard } = await join();
