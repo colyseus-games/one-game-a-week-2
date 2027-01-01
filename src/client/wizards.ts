@@ -185,6 +185,10 @@ export function createWizardPanels(hud: Hud) {
         style("Cloak", "cloak");
         colors("cloakColor");
         style("Staff", "staff");
+        const turns = label(14, DIM, "By the name, the left arrow changes the first half, the right arrow the second");
+        turns.y = h / 2 - 50;
+        turns.scale.set(Math.min(1, (w - 30) / turns.width));
+        inner.addChild(turns);
         const go = button(hero ? "Save" : "That's me!", 0xff6b2c, done);
         go.position.set(60, h / 2 + 6);
         const back = button("Back", 0x8e44ec, onBack);

@@ -115,6 +115,23 @@ describe("testing your Colyseus app", () => {
     return { room, ana, bob, a, b };
   }
 
+  it("starts over for whoever joins a finished run that nobody is looking at", async () => {
+    const { room, ana, bob } = await twoWizards();
+    room.finish("lost");
+    await colyseus.connectTo(room as any);
+    assert.strictEqual(room.state.phase, "lost", "Ana and Bob are still reading their awards");
+    for (const client of [ana, bob, ...room.clients.slice(2)] as any[]) {
+      if (client.reconnection) { client.reconnection.enabled = false; }
+      if (client.connection) { client.connection.close(); } else { client.leave(4010); }
+    }
+    await until(room, "everyone is gone", () => room.clients.length === 0);
+    assert.ok(room.state.players.size > 0, "their seats are still held");
+    await colyseus.connectTo(room as any);
+    assert.strictEqual(room.state.phase, "break");
+    assert.strictEqual(room.state.wave, 1);
+    assert.strictEqual(room.state.cauldron, CAULDRON_HP);
+  });
+
   it("hits friends and monsters alike, but not the cauldron", async () => {
     const { room, ana, a, b } = await twoWizards();
     Object.assign(a, { x: 1, y: -3 });

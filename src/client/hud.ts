@@ -248,7 +248,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       const signs = new Graphics();
       const title = label(38, 0xffc933, pages() > 1 ? `Grand spells ${page + 1}/${pages()}` : "Grand spells");
       title.y = -h / 2 + 6;
-      const how = label(16, CREAM, `Mix one while your star is gold. It takes ${GRAND_COOLDOWN} seconds to shine again.`);
+      const how = label(16, CREAM, `Mix one while your star is gold. It takes ${GRAND_COOLDOWN} seconds to shine again. ${device.touch ? (page + 1 < pages() ? "Tap for more." : "Tap to close.") : "B closes this."}`);
       how.y = -h / 2 + 48;
       how.scale.set(Math.min(1, (cell * columns - 30) / how.width));
       box.addChild(board(cell * columns + 10, h), signs, title, how);
@@ -322,7 +322,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       const logoH = logoW * logoImage.height / logoImage.width;
       const logo = makeLogo(logoW);
       logo.y = (tall ? -212 : -148) - logoH / 2;
-      const tagline = label(23, 0xffffff, message || `Protect the cauldron.${tall ? "\n" : " "}Try not to hit your friends. You will.`);
+      const tagline = label(23, 0xffffff, message || `Your spells hit everyone.${tall ? "\n" : " "}Try not to hit your friends. You will.`);
       tagline.y = tall ? -190 : -135;
       const back = board(tall ? 430 : 860, tall ? 410 : 274);
       back.y = tall ? 65 : 27;
@@ -343,13 +343,17 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
         does.position.set(x, y + 58);
         menu.addChild(name, does);
       });
+      const goal = label(18, 0xffc933, `Play: keep the cauldron alive through ${WAVES} waves of monsters${tall ? "\n" : ".  "}Campaign: beat the wizards of ten lands`);
+      goal.y = tall ? 94 : 26;
+      goal.scale.set(Math.min(1, (tall ? 410 : 830) / goal.width));
       const how = label(18, 0xffffff, device.touch ? (tall
-        ? "Left thumb walks.\nTap 1 to 3 elements to mix them,\nthen tap Cast, or drag it to aim.\nSpells hit everyone. Self casts on yourself:\nwater makes it a dash!"
-        : "Left thumb walks. Tap 1 to 3 elements to mix them,\nthen tap Cast, or drag it to aim. Spells hit everyone.\nSelf casts on yourself: water makes it a dash!")
+        ? "Left thumb walks. Tap 1 to 3 elements\nto mix them, then tap Cast, or drag it to aim.\nSelf casts on yourself: water makes it a dash!\nTap the star for grand spells,\nand your level for your items"
+        : "Left thumb walks. Tap 1 to 3 elements to mix them, then tap Cast, or drag it to aim.\nSelf casts on yourself: water makes it a dash!\nTap the star for grand spells, and your level for your items")
         : tall
-        ? "Mix 1 to 3 elements, then left click to cast.\nSpells hit everyone.\nRight click casts on yourself:\nwater makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix"
-        : "Mix 1 to 3 elements, then left click to cast. Spells hit everyone.\nRight click casts on yourself: water makes it a dash!\nWASD to move, mouse to aim, Space to drop your mix\nB opens the book of grand spells, I your items. The wheel zooms");
-      how.y = tall ? 170 : 80;
+        ? "WASD to move, mouse to aim\nMix 1 to 3 elements, then left click to cast\nRight click casts on yourself: water makes it a dash!\nSpace drops your mix\nB opens the book of grand spells, I your items"
+        : "WASD to move, mouse to aim. Mix 1 to 3 elements, then left click to cast\nRight click casts on yourself: water makes it a dash! Space drops your mix\nB opens the book of grand spells, I your items. The wheel zooms");
+      how.y = tall ? 178 : 86;
+      how.scale.set(Math.min(1, (tall ? 410 : 830) / how.width));
       const play = button("Play", 0x8e44ec, onPlay);
       const journey = button("Campaign", 0xff6b2c, onCampaign);
       const wizards = button("Wizards", 0x23927f, onWizards);
@@ -369,7 +373,7 @@ export function createHud(app: Application, toScreen: (x: number, y: number, z: 
       playing.y = tall ? 250 : 144;
       menu.addChildAt(back, 0);
       menu.addChildAt(rows, 1);
-      menu.addChild(logo, tagline, how, row, playing);
+      menu.addChild(logo, tagline, goal, how, row, playing);
       const top = logo.y - logoH / 2 - 8;
       const bottom = tall ? 362 : 240;
       menu.pivot.y = (top + bottom) / 2;

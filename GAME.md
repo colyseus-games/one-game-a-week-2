@@ -106,7 +106,7 @@ bounce, rocks, walls and huts burst into rubble. It stays broken until the next 
 more sends a body head over heels. Only for show, in `src/client/actors.ts`.
 
 Mixes and words are in `src/shared/grands.ts`, damage in `BURSTS`, what they do in `src/rooms/grands.ts` and how they look
-in `src/client/grands.ts`. B or a tap on the star opens the book that lists them.
+in `src/client/grands.ts`. B or a tap on the star opens the book that lists them, also while knocked out. B, Escape or a click closes it.
 
 Names are built the same way: size, the other elements, then the main one, such as "Big Soggy Fireball".
 
@@ -170,7 +170,7 @@ A wave is 4 to 7 packs, 11 s apart or 3 s after the last monster is gone, then a
 3 s before a pack lands there, with an arrow at the edge of the screen. There are 8 s between waves, which show what's next
 and a tip. How many play is counted when a wave starts, and each player after the first adds 80% as many monsters.
 
-**Players:** one click joins an open room, even mid-run. The server decides movement, spells, damage and waves; your own
+**Players:** one click joins an open room, even mid-run. A finished run that nobody is looking at anymore starts over for whoever joins. The server decides movement, spells, damage and waves; your own
 wizard moves instantly and is corrected smoothly.
 
 **After a run:** the results screen hands out up to 6 playful awards such as "Most friends launched", at least one for

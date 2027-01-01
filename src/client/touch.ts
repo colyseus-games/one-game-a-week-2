@@ -155,7 +155,7 @@ export function createTouch(app: Application, actions: Actions) {
       g.circle(cx, cy, CAST_R).fill({ color: mix && able ? 0x8e44ec : 0x4d3d70, alpha: mix && able ? 1 : 0.85 }).stroke({ color: INK, width: 5 });
       if (cooldown > 0) {
         const from = -Math.PI / 2;
-        const to = from + (1 - cooldown / COOLDOWN) * Math.PI * 2;
+        const to = from + Math.max(0, 1 - cooldown / COOLDOWN) * Math.PI * 2;
         g.moveTo(cx + Math.cos(from) * (CAST_R - 6), cy + Math.sin(from) * (CAST_R - 6)).arc(cx, cy, CAST_R - 6, from, to).stroke({ color: CREAM, width: 5 });
       }
       castLabel.position.set(cx, cy);

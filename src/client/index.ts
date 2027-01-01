@@ -303,7 +303,7 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
   });
   room.onMessage("roar", (id: string) => {
     sounds.play("roar", whereIs(id), { gain: 1.4 });
-    hud.banner("He's calling for help!", 0xff6b2c);
+    hud.banner("Calling for help!", 0xff6b2c);
     scene.shake(0.8);
   });
   room.onMessage("found", ({ by, element, x, y }: FoundEvent) => {
@@ -611,11 +611,12 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
       e.preventDefault();
       clearMix();
     }
-    if (e.code === "KeyB") { hud.toggleBook(); }
   });
   addEventListener("keydown", (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || leaving) { return; }
     if (bagOpen && (e.code === "KeyI" || e.code === "Escape")) { closeBag(); } else if (e.code === "KeyI" && (phase === "break" || phase === "wave")) { showBag(); }
+    // also while knocked out, when there's time to read
+    if (!bagOpen && (phase === "break" || phase === "wave") && (e.code === "KeyB" || (e.code === "Escape" && hud.reading()))) { hud.toggleBook(); }
   });
   addEventListener("wheel", (e) => { if (e.deltaY !== 0) { scene.zoomBy(Math.sign(e.deltaY)); } });
   const canvas = scene.app.canvas;
@@ -629,7 +630,7 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
     if (e.pointerType === "touch") { return; }
     mouseX = e.clientX;
     mouseY = e.clientY;
-    if (!canAct() || (e.button !== 0 && e.button !== 2) || hud.tapBook(mouseX, mouseY)) { return; }
+    if (leaving || (e.button !== 0 && e.button !== 2) || hud.tapBook(mouseX, mouseY) || !canAct()) { return; }
     aimAtMouse();
     cast(e.button === 2);
   });
@@ -655,21 +656,21 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
     // the ticker leaves out time on slow computers, and the server's cooldown doesn't
     const passed = performance.now() / 1000 - now;
     now += passed;
-    const x = predict.value(self, "x");
-    const y = predict.value(self, "y");
-    me = { x, z: y };
     const pad = touch.move();
     const moveX = axis(["KeyA", "ArrowLeft"], ["KeyD", "ArrowRight"]) || pad.x;
     const moveY = axis(["KeyW", "ArrowUp"], ["KeyS", "ArrowDown"]) || pad.y;
     if (device.touch) {
       const way = self.dizzy > 0 ? -1 : 1; // the confused walk backwards
       if (moveX || moveY) { heading = Math.atan2(moveY * way, moveX * way); }
-      const drag = touch.aim();
-      aim = drag ? { x: x + drag.x, z: y + drag.z } : aimForMe();
-    } else {
-      aimAtMouse();
     }
-    const facing = Math.hypot(aim.x - x, aim.z - y) > 0.1 ? Math.atan2(aim.z - y, aim.x - x) : heading;
+    const takeAim = () => {
+      if (device.touch) {
+        const drag = touch.aim();
+        aim = drag ? { x: me.x + drag.x, z: me.z + drag.z } : aimForMe();
+      } else { aimAtMouse(); }
+      return Math.hypot(aim.x - me.x, aim.z - me.z) > 0.1 ? Math.atan2(aim.z - me.z, aim.x - me.x) : heading;
+    };
+    let facing = takeAim();
     if (!leaving) {
       for (let i = 0; i < steps; i++) {
         input.data.moveX = moveX;
@@ -678,6 +679,11 @@ async function play(scene: GameScene, scenery: Scenery, effects: Effects, wildli
         input.send();
       }
     }
+    // only now: before the inputs are sent, where we are is a step behind, which stutters
+    const x = predict.value(self, "x");
+    const y = predict.value(self, "y");
+    me = { x, z: y };
+    facing = takeAim();
 
     let news = "";
     if (self.waves !== survived) {

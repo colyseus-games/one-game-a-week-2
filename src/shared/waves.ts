@@ -17,7 +17,7 @@ interface Theme {
 /** A new kind of wave is one more row here, and one more name in VARIETY. */
 const TABLE = {
   rush: {
-    title: "Bogling Rush", hint: "Red docks show where the next pack lands",
+    title: "Bogling Rush", hint: "Guard the cauldron! Monsters land at the red docks",
     beats: [{ each: ["bogling", "bogling"], docks: 1 }, { each: ["bogling", "bogling", "bogling"], docks: 2 }],
   },
   kaboom: {

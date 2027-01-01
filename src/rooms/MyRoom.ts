@@ -234,6 +234,8 @@ export class MyRoom extends Room<{ state: MyRoomState, input: MoveInput }> {
     player.hp = player.maxHp;
     // where the journey starts depends on who's there
     if (this.campaign && this.state.biome === "") { this.campaign.start(); }
+    // somebody else's results are no way to start, if nobody's there to read them
+    else if ((this.state.phase === "won" || this.state.phase === "lost") && !this.clients.some((each) => each !== client)) { this.restart(); }
   }
 
   /** Holding the seat lets the SDK retry into the same session, so the player keeps their wizard. */
